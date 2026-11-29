@@ -19,7 +19,7 @@ const port = 9330;
 const page = path.join(publicDir, 'gallery', group, 'app.html');
 if (!existsSync(page)) throw new Error('public/gallery/ is missing: run `bun run gallery` first');
 const config = JSON.parse(readFileSync(path.join(publicDir, 'gallery', group, 'nsgo.json'), 'utf8'));
-const wasmPath = `/gallery/${group}/${config.gzip}`;
+const wasmPath = `/gallery/${group}/${config.stream}`;
 
 // A slow answer lets the test interrupt the download on purpose.
 const chunkBytes = 256 * 1024;
@@ -40,7 +40,7 @@ const server = Bun.serve({
       return (await file.exists()) ? new Response(file) : new Response('Not found', { status: 404 });
     }
     if (failAll) return new Response('unavailable', { status: 503 });
-    const file = Bun.file(path.join(publicDir, 'gallery', group, config.gzip));
+    const file = Bun.file(path.join(publicDir, 'gallery', group, config.stream));
     const size = file.size;
     const range = request.headers.get('range');
     const start = range ? Number(/^bytes=(\d+)-$/.exec(range)[1]) : 0;

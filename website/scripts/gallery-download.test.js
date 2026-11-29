@@ -114,7 +114,7 @@ function memoryStore({ failLoad = false, failAppend = false } = {}) {
 }
 
 const options = (bytes, server, store, extra = {}) => ({
-  url: 'app.x.wasm.gzip',
+  url: 'app.x.wasm.zst',
   expected: bytes.length,
   fetch: server.impl,
   store,
@@ -245,6 +245,24 @@ test('drops a stored total that differs from the build size', async () => {
   expect(digest(result)).toBe(digest(bytes));
   expect(server.requests[0].range).toBeUndefined();
   expect(server.requests).toHaveLength(1);
+});
+
+test('takes a body the host decoded as it comes, without storing it', async () => {
+  // The host sends Content-Encoding, so the browser hands over more bytes than
+  // the compressed file the build measured.
+  const compressed = sourceBytes(1000);
+  const decoded = sourceBytes(4 * compressed.length);
+  const requests = [];
+  const impl = async (url, init = {}) => {
+    requests.push(init.headers || {});
+    const headers = new Headers({ 'content-encoding': 'gzip', 'content-length': String(compressed.length) });
+    return new Response(chunkStream(decoded), { status: 200, headers });
+  };
+  const store = memoryStore();
+  const result = await download(options(compressed, { impl }, store));
+  expect(digest(result)).toBe(digest(decoded));
+  expect(requests).toHaveLength(1);
+  expect(store.calls.append).toBe(0);
 });
 
 test('reports progress in order', async () => {

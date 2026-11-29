@@ -137,7 +137,9 @@ export async function download({
         if (received > 0) await restart();
         etag = response.headers.get('etag') || null;
         total = Number(response.headers.get('content-length')) || expected;
-        if (expected > 0 && total !== expected) throw new Restart('another file answered');
+        if (resumable && expected > 0 && total !== expected) throw new Restart('another file answered');
+        // A host that decoded the file sends more bytes than its
+        // Content-Length counts: take them as they come, without storing.
         if (!resumable) persist = false;
       }
       if (!response.body) {
@@ -164,7 +166,7 @@ export async function download({
       }
       await flush();
       if (!Number.isFinite(total) || total <= 0) total = received;
-      if (received !== total) throw new Restart('a truncated response answered');
+      if (resumable && received !== total) throw new Restart('a truncated response answered');
       const bytes = join(parts, received);
       await clearStored(url, store);
       return bytes;
