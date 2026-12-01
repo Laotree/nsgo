@@ -47,17 +47,26 @@ func TestAndroidNativePackagedView(t *testing.T) {
 	if err := d.run(ctx, "shell", "am", "start", "-W", "-n", p.ID+androidComponent); err != nil {
 		t.Fatal(err)
 	}
-	wait, cancel := context.WithTimeout(ctx, 20*time.Second)
+	// A cold emulator draws the packaged view slowly: wait up to 45 seconds,
+	// and keep the last UI tree for the failure message.
+	wait, cancel := context.WithTimeout(ctx, 45*time.Second)
 	defer cancel()
+	var lastUI string
 	for wait.Err() == nil {
 		if _, err := d.output(wait, "shell", "uiautomator", "dump", tree); err == nil {
 			ui, err := d.output(wait, "shell", "cat", tree)
-			if err == nil && strings.Contains(ui, `package="`+p.ID+`"`) &&
-				strings.Contains(ui, `text="Android view: Packaged DEX"`) {
-				return
+			if err == nil {
+				lastUI = ui
+				if strings.Contains(ui, `package="`+p.ID+`"`) &&
+					strings.Contains(ui, `text="Android view: Packaged DEX"`) {
+					return
+				}
 			}
 		}
 		time.Sleep(200 * time.Millisecond)
 	}
-	t.Fatal("the packaged Android view did not show the caption from its Java setter")
+	logCtx, cancelLog := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancelLog()
+	logcat, _ := d.output(logCtx, "logcat", "-d", "-v", "brief", "-s", "nsgo:V", "AndroidRuntime:E", "libc:F", "DEBUG:F")
+	t.Fatalf("the packaged Android view did not show the caption from its Java setter\nlast UI tree:\n%s\nlogcat:\n%s", lastUI, logcat)
 }
