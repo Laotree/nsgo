@@ -177,14 +177,23 @@ func TestLinuxAutomationEndToEnd(t *testing.T) {
 		t.Fatalf("logs: %v", err)
 	}
 
+	// The window changes size while the test runs: a revealed menu bar
+	// shortens its content, so read the size the window has now.
+	var current automation.WindowsResult
+	if err := json.Unmarshal([]byte(read(automation.Windows, nil)), &current); err != nil {
+		t.Fatalf("windows before the screenshot: %v", err)
+	}
+	if len(current.Windows) != 1 {
+		t.Fatalf("windows before the screenshot: %+v", current.Windows)
+	}
 	screenshot := call(automation.Screenshot, nil)
 	shot, ok := screenshot[0].(*mcp.ImageContent)
 	if !ok || shot.MIMEType != "image/png" {
 		t.Fatalf("screenshot returned %T", screenshot[0])
 	}
 	size, err := png.DecodeConfig(bytes.NewReader(shot.Data))
-	if err != nil || size.Width < int(list.Windows[0].Width) || size.Height < int(list.Windows[0].Height) {
-		t.Fatalf("screenshot size %dx%d of window %+v: %v", size.Width, size.Height, list.Windows[0], err)
+	if err != nil || size.Width < int(current.Windows[0].Width) || size.Height < int(current.Windows[0].Height) {
+		t.Fatalf("screenshot size %dx%d of window %+v: %v", size.Width, size.Height, current.Windows[0], err)
 	}
 	if err := session.Close(); err != nil {
 		t.Fatal(err)
