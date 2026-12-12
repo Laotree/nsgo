@@ -26,7 +26,7 @@ func TestWebHeadlessLibrary(t *testing.T) {
 		skipped  string
 	}{
 		{"nsgotest", "^(TestFramesFollowTheClock|TestAppDirectoriesAreTemporary|TestMicrophoneInput)$", []string{"TestAppDirectoriesAreTemporary", "TestFramesFollowTheClock", "TestMicrophoneInput"}, "TestMicrophoneInput"},
-		{"ui", "^TestInput$", []string{"TestInput"}, ""},
+		{"ui", "^TestButton$", []string{"TestButton"}, ""},
 	} {
 		t.Run(c.dir, func(t *testing.T) {
 			p, err := loadForTest(filepath.Join("..", "..", c.dir), nil)
