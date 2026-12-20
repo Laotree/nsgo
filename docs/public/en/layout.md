@@ -10,14 +10,17 @@ order: 21
 Every element is a box in a flexbox, a column by default, as in React Native.
 
 ```go
-core.View{
-	Style: core.Style{Direction: core.Row, Gap: 12, Padding: core.All(16), AlignItems: core.AlignCenter},
-	Children: []core.Node{
+s := ui.NewStyle()
+ui.Row(
+	ui.Style(s.Gap(12).Padding(core.All(16)).AlignItems(core.AlignCenter)),
+	ui.Children(
 		core.Text{Content: "One"},
 		core.Text{Content: "Two"},
-	},
-}
+	),
+)
 ```
+
+`ui.Row` and `ui.Column` build these boxes from options. `ui.NewStyle` starts a `ui.StyleBuilder`: its zero value is empty, each chained method returns a new builder that stays reusable, and `With` merges any `core.Style`. `ui.Style` merges its builders in order, `ui.Children` appends children, and `ui.StyleFunc` adds a style that follows what it reads. A `core.View` literal stays the full API for `Class`, events, accessibility, `TestID` and fields the builder does not name.
 
 - `Direction`: `Column`, `Row` or their `Reverse` forms; `Wrap` flows children onto more lines.
 - `JustifyContent` places children along the axis, `AlignItems` across it, `AlignSelf` for one child.

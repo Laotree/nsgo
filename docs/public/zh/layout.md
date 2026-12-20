@@ -10,14 +10,17 @@ order: 21
 每个元素都是 flexbox 中的一个盒子，默认纵向排列，与 React Native 相同。
 
 ```go
-core.View{
-	Style: core.Style{Direction: core.Row, Gap: 12, Padding: core.All(16), AlignItems: core.AlignCenter},
-	Children: []core.Node{
+s := ui.NewStyle()
+ui.Row(
+	ui.Style(s.Gap(12).Padding(core.All(16)).AlignItems(core.AlignCenter)),
+	ui.Children(
 		core.Text{Content: "一"},
 		core.Text{Content: "二"},
-	},
-}
+	),
+)
 ```
+
+`ui.Row` 和 `ui.Column` 用选项构建这些盒子。`ui.NewStyle` 创建一个 `ui.StyleBuilder`：零值为空，每个链式方法返回新的构建器，可以反复使用，`With` 合并任意 `core.Style`。`ui.Style` 按顺序合并构建器，`ui.Children` 追加子元素，`ui.StyleFunc` 加入跟随其读取值的样式。`core.View` 字面量仍是完整 API，用于 `Class`、事件、辅助功能、`TestID` 以及构建器未命名的字段。
 
 - `Direction`：`Column`、`Row` 或它们的 `Reverse` 形式；`Wrap` 让子元素换行。
 - `JustifyContent` 沿主轴排列子元素，`AlignItems` 沿交叉轴排列，`AlignSelf` 作用于单个子元素。
