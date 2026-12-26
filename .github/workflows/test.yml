@@ -685,7 +685,7 @@ jobs:
     needs: changes
     # Skips a pull request that cannot affect Apple's targets (changes.yml) unless all-jobs is set; a failed changes job runs it. The tests that need a live window session run in apple-window instead: some of this pool's instances come up in the first-boot Setup Assistant, which holds activation (#2771).
     if: ${{ !cancelled() && (github.event_name != 'pull_request' || !github.event.pull_request.draft) && (inputs.all-jobs || needs.changes.outputs.apple != 'false') }}
-    runs-on: macos-26
+    runs-on: [self-hosted, tahoe-arm64]
     # At most 25 minutes over 63 runs (pull requests, manual and daily runs and releases, 2026-11-16 to 12-20), before it took the Apple vet from check.yml for pull requests and all-jobs.
     timeout-minutes: 55
     steps:
@@ -693,6 +693,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          ref: ${{ github.event.pull_request.head.sha }}
       - name: Set up Go
         uses: ./.github/actions/setup-go
         with:
