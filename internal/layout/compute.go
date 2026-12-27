@@ -426,7 +426,16 @@ func pixel(v float32, ratio float64) float64 {
 // of device pixels apart, as a box scrolled by whole pixels is
 // (pixel(x+k) is pixel(x)+k).
 func sameSnap(a, b Point[float32], ratio float64) bool {
-	return a == b || frac(a.X, ratio) == frac(b.X, ratio) && frac(a.Y, ratio) == frac(b.Y, ratio)
+	return a == b || wholePixels(a.X, b.X, ratio) && wholePixels(a.Y, b.Y, ratio)
+}
+
+// wholePixels reports whether v and w are an exact whole number of device
+// pixels apart. A move shorter than that can cross a pixel boundary for a
+// child whose own offset is fractional, so it cannot keep the children's
+// rounding.
+func wholePixels(v, w float32, ratio float64) bool {
+	d := (float64(w) - float64(v)) * ratio
+	return d == math.Trunc(d)
 }
 
 // exactSums reports whether the edges under a box at x, y with layout u are float32 sums whose rounding error stays far below the 64th of a pixel pixel snaps to, so that moving the box by whole pixels moves them by the same pixels, as sameSnap assumes. Below 2^14 pixels from the root a float32 step is at most a 512th of a pixel; past that the steps grow until a box 3,000,000 points tall, a DataTable's scroll extent, has its far edge on quarter points, which a move of whole pixels can round to another pixel (#809).
@@ -435,12 +444,6 @@ func exactSums(x, y float32, u *Layout, ratio float64) bool {
 	bottom := max(u.Size.Height, u.ScrollableOverflow.Bottom)
 	far := max(abs32(x)+abs32(right), abs32(y)+abs32(bottom))
 	return float64(far)*ratio < 1<<14
-}
-
-// frac is where in its device pixel v falls, in 64ths.
-func frac(v float32, ratio float64) float64 {
-	p := math.Round(float64(v) * ratio * 64)
-	return p - 64*math.Floor(p/64)
 }
 
 // passes counts layout passes (Compute, Relayout) across the process'

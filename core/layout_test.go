@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log"
 	"math"
+	"math/rand"
 	goruntime "runtime"
 	"strings"
 	"testing"
@@ -552,6 +553,47 @@ func TestFramesMovedByWholePixelsAreNotSentAgain(t *testing.T) {
 			if it.Kind == driver.ItemFrame && it.ID != box.id && it.ID != box.parent.id {
 				t.Fatalf("pixel %d: view %d's frame %v sent again", px, it.ID, it.Frame)
 			}
+		}
+	}
+}
+
+// A parent moved by less than a 64th of a pixel must still re-round a
+// child whose own fractional offset lands on another pixel.
+func TestFractionalChildOffsetRoundsAgainWhenParentMoves(t *testing.T) {
+	var gap *Signal[Points]
+	h := newHost(t, Size{Width: 100, Height: 100}, func(cx *Scope) Node {
+		gap = NewSignal(cx, Points(0.001))
+		return View{Style: Style{Direction: Row, Width: Pt(100)}, Children: []Node{
+			View{StyleFunc: func() Style { return Style{Width: Pt(gap.Get())} }},
+			View{Children: []Node{
+				View{Style: Style{Margin: Edges{Left: 0.487}, Width: Pt(10), Height: Pt(10)}},
+			}},
+		}}
+	})
+	h.commit()
+	gap.Set(Points(0.007))
+	h.commit()
+}
+
+// Incremental rounding must match a full layout for fractional moves of
+// a parent and fractional offsets of its child.
+func TestIncrementalRoundingMatchesFullOverFractionalOffsets(t *testing.T) {
+	rng := rand.New(rand.NewSource(1))
+	for range 100 {
+		inset := 0.48 + rng.Float32()*0.03
+		var gap *Signal[Points]
+		h := newHost(t, Size{Width: 100, Height: 20}, func(cx *Scope) Node {
+			gap = NewSignal(cx, Points(0))
+			return View{Style: Style{Direction: Row, Width: Pt(100)}, Children: []Node{
+				View{StyleFunc: func() Style { return Style{Width: Pt(gap.Get())} }},
+				View{Children: []Node{
+					View{Style: Style{Margin: Edges{Left: Points(inset)}, Width: Pt(10), Height: Pt(10)}},
+				}},
+			}}
+		})
+		for range 10 {
+			gap.Set(Points(rng.Float32() * 0.007))
+			h.commit()
 		}
 	}
 }
