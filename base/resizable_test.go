@@ -490,6 +490,88 @@ func TestResizableDoubleClickRestoresTheTwoPanelsBesideTheHandle(t *testing.T) {
 	}
 }
 
+func TestResizableDoubleClickOnResetRestoresSavedSize(t *testing.T) {
+	var reports [][]core.Points
+	var bSizes []core.Points
+	var resets int
+	var saved, width *core.Signal[core.Points]
+	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+		saved = core.NewSignal(cx, core.Points(200))
+		width = core.NewSignal(cx, core.Points(600))
+		return base.ResizablePanelGroup{TestID: "group",
+			StyleFunc: func() core.Style { return core.Style{Width: core.Pt(width.Get()), Height: core.Pt(100)} },
+			OnResize:  func(sizes []core.Points) { reports = append(reports, slices.Clone(sizes)) },
+			Panels: []base.ResizablePanel{
+				{TestID: "a", Size: func() core.Points { return 100 }},
+				{TestID: "b", Size: saved.Get,
+					OnResize: func(size core.Points) { bSizes = append(bSizes, size) },
+					OnReset:  func() { resets++; saved.Set(200) }},
+				{TestID: "c"},
+			}}
+	}, nsgotest.Size(700, 400))
+	widths := func() [3]core.Points {
+		return [3]core.Points{
+			app.Find("id:a").Frame.Size.Width,
+			app.Find("id:b").Frame.Size.Width,
+			app.Find("id:c").Frame.Size.Width,
+		}
+	}
+
+	app.Pan("id:group-handle-1", core.Point{X: 50})
+	app.Settle()
+	if got := widths(); got != [3]core.Points{100, 250, 250} {
+		t.Fatalf("after the drag: %v, want 100 250 250", got)
+	}
+	reports, bSizes = nil, nil
+
+	app.DoublePress("id:group-handle-1")
+	app.Settle()
+	if resets != 1 {
+		t.Errorf("OnReset ran %d times, want 1", resets)
+	}
+	if got := widths(); got != [3]core.Points{100, 200, 300} {
+		t.Errorf("after a double click: %v, want 100 200 300", got)
+	}
+	if len(reports) != 1 || !slices.Equal(reports[0], []core.Points{100, 200, 300}) || !slices.Equal(bSizes, []core.Points{200}) {
+		t.Errorf("reports %v, b's %v, want the restored sizes once", reports, bSizes)
+	}
+
+	// A double click that changes nothing reports nothing now or on the next group resize.
+	reports, bSizes = nil, nil
+	app.DoublePress("id:group-handle-1")
+	app.Settle()
+	if resets != 2 {
+		t.Errorf("OnReset ran %d times after a second double click, want 2", resets)
+	}
+	if len(reports) != 0 || len(bSizes) != 0 {
+		t.Errorf("an unchanged double click reported %v, b's %v", reports, bSizes)
+	}
+	width.Set(620)
+	app.Settle()
+	if len(reports) != 0 || len(bSizes) != 0 {
+		t.Errorf("a group resize after an unchanged double click reported %v, b's %v", reports, bSizes)
+	}
+	if got := widths(); got != [3]core.Points{100, 200, 320} {
+		t.Fatalf("after resizing the group: %v, want 100 200 320", got)
+	}
+
+	// A saved size with no drag restores too.
+	saved.Set(260)
+	app.Settle()
+	if got := widths(); got != [3]core.Points{100, 260, 260} {
+		t.Fatalf("after restoring a saved size: %v, want 100 260 260", got)
+	}
+	reports, bSizes = nil, nil
+	app.DoublePress("id:group-handle-1")
+	app.Settle()
+	if got := widths(); got != [3]core.Points{100, 200, 320} {
+		t.Errorf("after resetting the saved size: %v, want 100 200 320", got)
+	}
+	if len(reports) != 1 || !slices.Equal(reports[0], []core.Points{100, 200, 320}) || !slices.Equal(bSizes, []core.Points{200}) {
+		t.Errorf("saved reports %v, b's %v, want the restored sizes once", reports, bSizes)
+	}
+}
+
 func TestResizableDoubleClickSharesTheRoomBetweenUnsizedPanels(t *testing.T) {
 	var reports [][]core.Points
 	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {

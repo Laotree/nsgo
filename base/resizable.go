@@ -56,8 +56,9 @@ const (
 // panel before it, taking from the panels after it, nearest first, as
 // far as their minimums let it, and Escape during the drag puts the
 // panels back. Screen readers move it 10 points a step. A double click or
-// tap on it restores the two panels beside it: they forget the sizes the
-// user dragged them to and take their Size again, or share the room.
+// tap on it restores the two panels beside it: after each panel's OnReset,
+// they forget the sizes the user dragged them to and take their Size again,
+// or share the room.
 // The band is a group (Style.Group "resize-handle") that also exposes
 // data-pressed and data-dragging, so HandleStyle and HandleThumbStyle can
 // follow hover, press and dragging via GroupStyle or HandleStyleOf and
@@ -173,7 +174,10 @@ type ResizablePanel struct {
 	Visible func() bool
 	// OnResize receives its size after a drag, a step or a double click
 	// on a handle beside it changed it.
-	OnResize  func(size core.Points)
+	OnResize func(size core.Points)
+	// OnReset hears a double click or tap on a handle beside it before the
+	// panel takes its Size again, so the app can restore its default.
+	OnReset   func()
 	Class     string
 	Style     core.Style
 	StyleFunc func() core.Style
@@ -387,9 +391,10 @@ func (g ResizablePanelGroup) Render(cx *core.Scope) core.Node {
 		}
 		emitDrag(h, core.GestureCancelled, orig.sizes)
 	}
-	// A double click or tap on a handle forgets what the user dragged the
-	// two panels beside it to, so they take their Size again or share the
-	// room, as NSH's does, and reports their sizes once they are laid out.
+	// A double click or tap on a handle lets each panel beside it restore
+	// its default through OnReset, then forgets what the user dragged the
+	// two panels to, so they take their Size again or share the room, as
+	// NSH's does, and reports their sizes once they are laid out.
 	var resetFrom *resizeState
 	resetPosted := false
 	reset := func(h int) {
@@ -398,23 +403,47 @@ func (g ResizablePanelGroup) Render(cx *core.Scope) core.Node {
 			return
 		}
 		pair := vis[h : h+2]
-		changed := false
-		for _, i := range pair {
-			u := user[i].GetUntracked()
-			if isNaN(u) {
-				continue
+		from := start()
+		panelSize := func(i int) (core.Points, bool) {
+			if f := g.Panels[i].Size; f != nil {
+				if size := core.Untracked(cx, f); size > 0 {
+					return size, true
+				}
 			}
-			if f := g.Panels[i].Size; f == nil || core.Untracked(cx, f) != u {
+			return 0, false
+		}
+		before := [2]struct {
+			size  core.Points
+			sized bool
+		}{}
+		for k, i := range pair {
+			if u := user[i].GetUntracked(); !isNaN(u) {
+				before[k].size, before[k].sized = u, true
+			} else {
+				before[k].size, before[k].sized = panelSize(i)
+			}
+		}
+		for _, i := range pair {
+			if f := g.Panels[i].OnReset; f != nil {
+				f()
+			}
+		}
+		changed := false
+		for k, i := range pair {
+			size, sized := panelSize(i)
+			if before[k].sized != sized || before[k].sized && before[k].size != size {
 				changed = true
 			}
 		}
 		if !changed {
 			return
 		}
-		resetFrom = start()
+		resetFrom = from
 		cx.Batch(func() {
 			for _, i := range pair {
-				user[i].Set(core.Points(math.NaN()))
+				if !isNaN(user[i].GetUntracked()) {
+					user[i].Set(core.Points(math.NaN()))
+				}
 			}
 		})
 	}
