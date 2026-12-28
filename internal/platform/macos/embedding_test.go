@@ -279,7 +279,8 @@ func (f *embeddedScrollFixture) deliverScroll(x, y float64, ns objc.ID) {
 }
 
 // dispatchTrackpadGesture posts a full trackpad gesture through NSApp's event queue so AppKit's NSScrollView tracking loop receives phaseChanged and phaseEnded just as with a real trackpad.
-func (f *embeddedScrollFixture) dispatchTrackpadGesture(x, y float64, deltas [][2]int32, momentum [][2]int32, mayBegin bool) {
+func (f *embeddedScrollFixture) dispatchTrackpadGesture(t *testing.T, x, y float64, deltas [][2]int32, momentum [][2]int32, mayBegin bool) {
+	t.Helper()
 	// CoreGraphics kCGScrollPhase* and kCGMomentumScrollPhase* values (AppKit translates these into NSEventPhase* bitmasks inside eventWithCGEvent:).
 	const cgMayBegin, cgBegan, cgChanged, cgEnded = 128, 1, 2, 4
 	const cgMomBegan, cgMomContinue, cgMomEnd = 1, 2, 3
@@ -306,15 +307,32 @@ func (f *embeddedScrollFixture) dispatchTrackpadGesture(x, y float64, deltas [][
 	if len(momentum) > 0 {
 		add(0, 0, 0, cgMomEnd)
 	}
+	// Post a marker behind the gesture so the loop stops only after the
+	// queue handed out every gesture event. An empty answer before the
+	// marker does not mean the queue is drained.
+	const applicationDefined, typeScrollWheel = 15, 22
+	const markerSubtype int16 = 0x4e57 // 'NW'
+	marker := objc.ID(apple.Class("NSEvent")).Send(sel("otherEventWithType:location:modifierFlags:timestamp:windowNumber:context:subtype:data1:data2:"),
+		uint(applicationDefined), apple.CGPoint{}, uint(0), float64(0), 0, objc.ID(0), markerSubtype, 0, 0)
+	app.Send(sel("postEvent:atStart:"), marker, false)
 	const anyEventMask = ^uint64(0)
 	const modeDefault = "kCFRunLoopDefaultMode"
-	distantPast := objc.ID(apple.Class("NSDate")).Send(sel("distantPast"))
+	const timeout = 5 * time.Second
+	deadline := time.Now().Add(timeout)
 	for {
-		ev := app.Send(sel("nextEventMatchingMask:untilDate:inMode:dequeue:"), anyEventMask, distantPast, apple.NSString(modeDefault), true)
+		remaining := time.Until(deadline)
+		if remaining <= 0 {
+			t.Fatalf("event queue did not hand out the trackpad gesture: marker missing after %v", timeout)
+		}
+		until := objc.ID(apple.Class("NSDate")).Send(sel("dateWithTimeIntervalSinceNow:"), remaining.Seconds())
+		ev := app.Send(sel("nextEventMatchingMask:untilDate:inMode:dequeue:"), anyEventMask, until, apple.NSString(modeDefault), true)
 		if ev == 0 {
+			time.Sleep(time.Millisecond)
+			continue
+		}
+		if objc.Send[uint](ev, sel("type")) == applicationDefined && objc.Send[int16](ev, sel("subtype")) == markerSubtype {
 			break
 		}
-		const typeScrollWheel = 22
 		if objc.Send[uint](ev, sel("type")) == typeScrollWheel {
 			f.deliverScroll(x, y, ev)
 		} else {
@@ -429,12 +447,12 @@ func TestEmbeddedScrollTrackpadPassthrough(t *testing.T) {
 	t.Run("plain area passes gesture to host", func(t *testing.T) {
 		onMain(func() {
 			f.setHostY(100)
-			f.dispatchTrackpadGesture(150, 50, [][2]int32{{0, -25}, {0, -25}}, nil, true)
+			f.dispatchTrackpadGesture(t, 150, 50, [][2]int32{{0, -25}, {0, -25}}, nil, true)
 			if got := f.hostY(); got <= 100 {
 				t.Fatalf("host NSScrollView did not scroll during trackpad gesture (with mayBegin): y=%v, want > 100", got)
 			}
 			f.setHostY(100)
-			f.dispatchTrackpadGesture(150, 50, [][2]int32{{0, -25}, {0, -25}}, nil, false)
+			f.dispatchTrackpadGesture(t, 150, 50, [][2]int32{{0, -25}, {0, -25}}, nil, false)
 			if got := f.hostY(); got <= 100 {
 				t.Fatalf("host NSScrollView did not scroll during trackpad gesture: y=%v, want > 100", got)
 			}
@@ -446,7 +464,7 @@ func TestEmbeddedScrollTrackpadPassthrough(t *testing.T) {
 			f.setHostY(150)
 			f.vScroll.scrollTo(driver.Point{Y: 0}, false)
 			f.vScroll.sc.resampled.Reset()
-			f.dispatchTrackpadGesture(150, 175, [][2]int32{{0, -25}, {0, -25}}, [][2]int32{{0, -15}, {0, -10}}, true)
+			f.dispatchTrackpadGesture(t, 150, 175, [][2]int32{{0, -25}, {0, -25}}, [][2]int32{{0, -15}, {0, -10}}, true)
 			f.vScroll.showGoal()
 			if got := f.vScroll.pos(); got <= 0 {
 				t.Fatalf("inner scroll view did not move: pos=%v, want > 0", got)
@@ -462,7 +480,7 @@ func TestEmbeddedScrollTrackpadPassthrough(t *testing.T) {
 			f.setHostY(200)
 			f.vScroll.scrollTo(driver.Point{Y: 0}, false)
 			f.vScroll.sc.resampled.Reset()
-			f.dispatchTrackpadGesture(150, 175, [][2]int32{{0, 25}, {0, 25}}, [][2]int32{{0, 15}}, true)
+			f.dispatchTrackpadGesture(t, 150, 175, [][2]int32{{0, 25}, {0, 25}}, [][2]int32{{0, 15}}, true)
 			f.vScroll.showGoal()
 			if got := f.vScroll.pos(); got != 0 {
 				t.Fatalf("inner scroll view rubber-banded instead of passing to host: pos=%v, want 0", got)
@@ -479,7 +497,7 @@ func TestEmbeddedScrollTrackpadPassthrough(t *testing.T) {
 			f.fitScroll.scrollTo(driver.Point{Y: 0}, false)
 			f.fitScroll.sc.resampled.Reset()
 			// Point (150, 420) is inside fitscroll (y=370..500 in embedded view).
-			f.dispatchTrackpadGesture(150, 420, [][2]int32{{0, -30}, {0, -30}}, nil, false)
+			f.dispatchTrackpadGesture(t, 150, 420, [][2]int32{{0, -30}, {0, -30}}, nil, false)
 			f.fitScroll.showGoal()
 			if got := f.fitScroll.pos(); got != 0 {
 				t.Fatalf("non-overflowing scroll moved: pos=%v, want 0", got)
@@ -495,7 +513,7 @@ func TestEmbeddedScrollTrackpadPassthrough(t *testing.T) {
 			f.setHostY(200)
 			f.hScroll.scrollTo(driver.Point{X: 100}, false)
 			f.hScroll.sc.resampled.Reset()
-			f.dispatchTrackpadGesture(150, 310, [][2]int32{{0, -30}, {0, -20}}, nil, false)
+			f.dispatchTrackpadGesture(t, 150, 310, [][2]int32{{0, -30}, {0, -20}}, nil, false)
 			f.hScroll.showGoal()
 			if got := f.hScroll.pos(); got != 100 {
 				t.Fatalf("horizontal inner scroll moved on vertical trackpad gesture: pos=%v, want 100", got)
@@ -512,7 +530,7 @@ func TestEmbeddedScrollTrackpadPassthrough(t *testing.T) {
 			f.vScroll.scrollTo(driver.Point{Y: 0}, false)
 			f.vScroll.sc.resampled.Reset()
 			// Begin upward (host scrolls up), then reverse downward in the same gesture: inner scroll must stay locked out until the gesture ends.
-			f.dispatchTrackpadGesture(150, 175, [][2]int32{{0, 30}, {0, -20}}, nil, false)
+			f.dispatchTrackpadGesture(t, 150, 175, [][2]int32{{0, 30}, {0, -20}}, nil, false)
 			f.vScroll.showGoal()
 			if got := f.vScroll.pos(); got != 0 {
 				t.Fatalf("inner scroll hijacked host gesture on direction reversal: pos=%v, want 0", got)
@@ -526,7 +544,7 @@ func TestEmbeddedScrollTrackpadPassthrough(t *testing.T) {
 			f.vScroll.scrollTo(driver.Point{Y: 10}, false)
 			f.vScroll.sc.resampled.Reset()
 			// Pull upward from y=10 past y=0 so inner enters spring-back on release, then send momentum events for that same flick.
-			f.dispatchTrackpadGesture(150, 175, [][2]int32{{0, 30}, {0, 30}}, [][2]int32{{0, 20}, {0, 15}}, false)
+			f.dispatchTrackpadGesture(t, 150, 175, [][2]int32{{0, 30}, {0, 30}}, [][2]int32{{0, 20}, {0, 15}}, false)
 			f.vScroll.showGoal()
 			if got := f.hostY(); got != 200 {
 				t.Fatalf("host NSScrollView received swallowed momentum from inner spring-back: y=%v, want 200", got)
