@@ -100,7 +100,7 @@ func buildAll(ctx context.Context, p *project) error {
 			detail("all leaves out %s", strings.Join(out, " and "))
 		}
 	}
-	if err := p.checkNotarizing(); err != nil {
+	if err := p.checkNotarizing(buildTargets); err != nil {
 		return err
 	}
 	if err := p.checkSigningWindows(buildTargets); err != nil {

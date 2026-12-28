@@ -519,10 +519,21 @@ func TestNotarization(t *testing.T) {
 		t.Fatal("notarizing without credentials")
 	}
 	p.Sign.Notarize = "nsgo"
-	if err := p.checkNotarizing(); err == nil {
-		t.Error("notarizing without a Developer ID identity")
+	if err := p.checkNotarizing([]string{"macos_arm64"}); err == nil {
+		t.Error("notarizing macOS without a Developer ID identity")
+	}
+	if err := p.checkNotarizing([]string{"macos_universal", "web"}); err == nil {
+		t.Error("notarizing a mixed build with a macOS target and no Developer ID identity")
+	}
+	for _, target := range []string{"web", "linux_x64", "windows_x64", "android_arm64"} {
+		if err := p.checkNotarizing([]string{target}); err != nil {
+			t.Errorf("checkNotarizing(%s) = %v, want nil for a non-macOS target", target, err)
+		}
 	}
 	p.Sign.Identity = "Developer ID Application: Jane (ABCDE12345)"
+	if err := p.checkNotarizing([]string{"macos_arm64"}); err != nil {
+		t.Errorf("checkNotarizing(macos_arm64) = %v, want nil with an identity", err)
+	}
 	if args, _ := p.notaryCredentials(); strings.Join(args, " ") != "--keychain-profile nsgo" {
 		t.Errorf("credentials %v", args)
 	}
