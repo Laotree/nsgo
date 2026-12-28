@@ -1118,16 +1118,23 @@ func (t *target) revealPoint(v *View, point func() driver.Point) driver.Point {
 		at := point()
 		var hider *View
 		var box driver.Bounds
-		var d, reach driver.Point
+		var d, reach, left driver.Point
 		for p := v.Parent; p != nil && p.Kind != KindModal; p = p.Parent {
 			if p.Kind != KindScroll || p.Scroll.Behavior.NoScroll {
 				continue
 			}
-			b, _ := t.a.revealViewport(v, p, at)
-			if b.Size.Width <= 0 || b.Size.Height <= 0 {
-				continue
+			// Both the point and viewport are in the scroll view's coordinates, transforms included.
+			local := p.localPoint(at)
+			viewport := driver.Bounds{Size: p.Frame.Size}
+			if shown, clipped := t.a.revealViewport(v, p, at); clipped {
+				if shown.Size.Width <= 0 || shown.Size.Height <= 0 {
+					continue
+				}
+				near := p.localPoint(shown.Origin)
+				far := p.localPoint(driver.Point{X: shown.Origin.X + shown.Size.Width, Y: shown.Origin.Y + shown.Size.Height})
+				viewport = driver.Bounds{Origin: near, Size: driver.Size{Width: far.X - near.X, Height: far.Y - near.Y}}
 			}
-			out := outsideBy(at, b)
+			out := outsideBy(local, viewport)
 			if !p.Scroll.Horizontal && !p.Scroll.Zooms() {
 				out.X = 0
 			}
@@ -1137,7 +1144,7 @@ func (t *target) revealPoint(v *View, point func() driver.Point) driver.Point {
 			if out == (driver.Point{}) {
 				continue
 			}
-			toMid := driver.Point{X: at.X - (b.Origin.X + b.Size.Width/2), Y: at.Y - (b.Origin.Y + b.Size.Height/2)}
+			toMid := driver.Point{X: local.X - (viewport.Origin.X + viewport.Size.Width/2), Y: local.Y - (viewport.Origin.Y + viewport.Size.Height/2)}
 			if !p.Scroll.Zooms() && p.Scroll.Horizontal {
 				toMid.Y = 0
 			} else if !p.Scroll.Zooms() {
@@ -1147,7 +1154,7 @@ func (t *target) revealPoint(v *View, point func() driver.Point) driver.Point {
 			end := p.clamp(driver.Point{X: p.Offset.X + toMid.X, Y: p.Offset.Y + toMid.Y})
 			moves := math.Abs(float64(end.X-p.Offset.X)) >= 0.5 || math.Abs(float64(end.Y-p.Offset.Y)) >= 0.5
 			if hider == nil || moves {
-				hider, box, d, reach = p, b, toMid, toMid
+				hider, box, d, reach, left = p, viewport, toMid, toMid, out
 				if moves {
 					reach = driver.Point{X: end.X - p.Offset.X, Y: end.Y - p.Offset.Y}
 				}
@@ -1165,7 +1172,7 @@ func (t *target) revealPoint(v *View, point func() driver.Point) driver.Point {
 			efforts[hider] = effort
 		}
 		if effort.spent(d, box.Size) {
-			t.failScroll(v, hider, outsideBy(at, box), effort)
+			t.failScroll(v, hider, left, effort)
 		}
 		limit := func(v, size driver.Points) driver.Points {
 			return min(max(v, -size*scrollGesture), size*scrollGesture)
@@ -1174,9 +1181,13 @@ func (t *target) revealPoint(v *View, point func() driver.Point) driver.Point {
 		if effort.stuck == 0 {
 			d = reach
 		}
-		mid := driver.Point{X: box.Origin.X + box.Size.Width/2, Y: box.Origin.Y + box.Size.Height/2}
+		midLocal := driver.Point{X: box.Origin.X + box.Size.Width/2, Y: box.Origin.Y + box.Size.Height/2}
+		mid := hider.pagePoint(midLocal)
+		step := driver.Point{X: limit(d.X, box.Size.Width), Y: limit(d.Y, box.Size.Height)}
+		toPage := hider.pagePoint(driver.Point{X: midLocal.X + step.X, Y: midLocal.Y + step.Y})
+		delta := driver.Point{X: toPage.X - mid.X, Y: toPage.Y - mid.Y}
 		before := hider.Offset
-		t.check(t.surface.Scroll(mid, driver.Point{X: limit(d.X, box.Size.Width), Y: limit(d.Y, box.Size.Height)}))
+		t.check(t.surface.Scroll(mid, delta))
 		t.settle()
 		effort.made(before, hider.Offset)
 	}

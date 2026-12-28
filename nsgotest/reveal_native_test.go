@@ -92,3 +92,45 @@ func TestRevealMovesTargetAboveNativeFooter(t *testing.T) {
 		}
 	}
 }
+
+// A scroll view turned or scaled away from its layout frame still shows a point inside its drawn viewport, so a target step there does not scroll it.
+func TestRevealLeavesPointShownByTransformedScroll(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		tr   core.Transform
+		at   driver.Point
+	}{
+		{"turned", core.Transform{Rotate: 90}, driver.Point{X: 5, Y: 5}},
+		{"scaled", core.Transform{Scale: 2}, driver.Point{X: 5, Y: 5}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			app := Start(t, func(*core.Scope) core.Node {
+				return core.Scroll{TestID: "scroll", Style: core.Style{
+					Position: core.Absolute, Left: core.Pt(180), Top: core.Pt(130),
+					Width: core.Pt(120), Height: core.Pt(100), Transform: tc.tr,
+				}, Children: []core.Node{
+					core.View{TestID: "dot", Style: core.Style{
+						Position: core.Absolute, Left: core.Pt(tc.at.X), Top: core.Pt(tc.at.Y), Width: core.Pt(1), Height: core.Pt(1),
+					}},
+				}}
+			}, Size(500, 400))
+			scroll := app.Find("id:scroll")
+			dot := app.Find("id:dot")
+			point := dot.pagePoint(driver.Point{})
+			if b := scroll.Bounds(); b.Contains(point) {
+				t.Fatalf("the test point %v is inside the layout frame %+v", point, b)
+			}
+			scrolled := false
+			tg := &target{a: app, surface: revealSurface{scroll: func(at, delta driver.Point) {
+				scrolled = true
+			}}}
+			got := tg.revealPoint(dot, func() driver.Point { return point })
+			if scrolled {
+				t.Errorf("the target scrolled a %s scroll view showing %v", tc.name, point)
+			}
+			if got != point {
+				t.Errorf("reveal returned %v, want %v", got, point)
+			}
+		})
+	}
+}
