@@ -19,9 +19,9 @@ on:
         type: boolean
         default: false
 
-# A pull request's newer push cancels its older run. A merge group's run is keyed on its own gh-readonly-queue branch, so it never cancels or is cancelled by another.
+# A pull request's newer push cancels its older run. A skipped run for a draft gets its own group, so a push to a draft does not cancel the run marking it ready starts; converting it back to a draft still cancels. A merge group's run is keyed on its own gh-readonly-queue branch, so it never cancels or is cancelled by another.
 concurrency:
-  group: test-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref_name }}
+  group: test-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref_name }}${{ github.event.pull_request.draft && github.event.action != 'converted_to_draft' && '-draft' || '' }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
