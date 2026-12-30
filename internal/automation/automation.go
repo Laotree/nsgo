@@ -73,6 +73,7 @@ const (
 	Snapshot   = "snapshot"
 	Find       = "find"
 	Press      = "press"
+	SelectTab  = "select_tab"
 	Type       = "type"
 	Key        = "key"
 	Scroll     = "scroll"
@@ -101,7 +102,8 @@ const (
 var Params = map[string]func() any{
 	Windows: func() any { return &WindowsParams{} }, Snapshot: func() any { return &SnapshotParams{} },
 	Find: func() any { return &FindParams{} }, Press: func() any { return &PressParams{} },
-	Type: func() any { return &TypeParams{} }, Key: func() any { return &KeyParams{} },
+	SelectTab: func() any { return &SelectTabParams{} },
+	Type:      func() any { return &TypeParams{} }, Key: func() any { return &KeyParams{} },
 	Scroll: func() any { return &ScrollParams{} }, Drag: func() any { return &DragParams{} },
 	Hover: func() any { return &HoverParams{} }, Menu: func() any { return &MenuParams{} },
 	Alert: func() any { return &AlertParams{} }, Wait: func() any { return &WaitParams{} },
@@ -140,6 +142,14 @@ type PressParams struct {
 	Selector string `json:"selector" jsonschema:"an nsgotest selector: id:<test ID>, label:<label>, text:<text>, role:<role> <name>, view:<ref> (a ref snapshot printed), a >> b looks inside a, and >> nth=<i> keeps one match"`
 	At       *Point `json:"at,omitempty" jsonschema:"press this point of the match, in its own points, instead of its middle"`
 	Mode     string `json:"mode,omitempty" jsonschema:"tap (the default), long or right"`
+	Snapshot bool   `json:"snapshot,omitempty" jsonschema:"answer with the window's snapshot after the step"`
+}
+
+// SelectTabParams choose a tab of a native tab bar.
+type SelectTabParams struct {
+	Window   uint32 `json:"window,omitempty" jsonschema:"a window ID as windows lists it; the newest window by default"`
+	Selector string `json:"selector" jsonschema:"an nsgotest selector naming the mobile.TabBar"`
+	Index    int    `json:"index" jsonschema:"the zero-based index of the tab to choose"`
 	Snapshot bool   `json:"snapshot,omitempty" jsonschema:"answer with the window's snapshot after the step"`
 }
 

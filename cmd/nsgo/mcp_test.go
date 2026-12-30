@@ -77,6 +77,10 @@ func (f *fakeBridge) call(_ context.Context, method string, params json.RawMessa
 			r.Note = p.Selector + " has no test ID, role, label or text"
 		}
 		result = r
+	case automation.SelectTab:
+		var p automation.SelectTabParams
+		json.Unmarshal(params, &p)
+		result = automation.StepResult{Settled: true, Line: fmt.Sprintf("app.SelectTab(%q, %d)", p.Selector, p.Index)}
 	case automation.Type:
 		var p automation.TypeParams
 		json.Unmarshal(params, &p)
@@ -178,9 +182,15 @@ func TestMCPTools(t *testing.T) {
 				t.Errorf("press's input schema: %s", schema)
 			}
 		}
+		if tool.Name == automation.SelectTab {
+			schema, _ := json.Marshal(tool.InputSchema)
+			if !strings.Contains(string(schema), "mobile.TabBar") || !strings.Contains(string(schema), `"required":["selector","index"]`) {
+				t.Errorf("select_tab's input schema: %s", schema)
+			}
+		}
 	}
 	slices.Sort(names)
-	want := []string{"alert", "drag", "export", "find", "hover", "key", "logs", "menu", "press", "record", "reload", "screenshot", "scroll", "snapshot", "status", "type", "wait", "windows"}
+	want := []string{"alert", "drag", "export", "find", "hover", "key", "logs", "menu", "press", "record", "reload", "screenshot", "scroll", "select_tab", "snapshot", "status", "type", "wait", "windows"}
 	if !slices.Equal(names, want) {
 		t.Errorf("tools %v, want %v", names, want)
 	}

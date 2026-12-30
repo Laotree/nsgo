@@ -258,7 +258,7 @@ nsgo dev -target android -automation
 nsgo dev -target web -automation
 ```
 
-`-automation` lets an AI agent use the running app as a person does: list windows, read what shows, press, type, scroll, drag and take screenshots. Agents connect over MCP with `nsgo mcp`:
+`-automation` lets an AI agent use the running app as a person does: list windows, read what shows, press, select a tab, type, scroll, drag and take screenshots. Agents connect over MCP with `nsgo mcp`:
 
 ```sh
 claude mcp add nsgo -- nsgo mcp

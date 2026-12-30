@@ -393,6 +393,9 @@ func (g *agent) do(req automation.Request) (any, *automation.Error) {
 			return nil, automation.Errorf(automation.InvalidRequest, "no press mode %q: tap, long or right", p.Mode)
 		}
 		return g.step(p.Window, p.Selector, p.Snapshot, step, func(sel string) string { return pressLine(sel, p.Mode, p.At) })
+	case *automation.SelectTabParams:
+		return g.step(p.Window, p.Selector, p.Snapshot, func(a *App) { a.SelectTab(p.Selector, p.Index) },
+			func(sel string) string { return fmt.Sprintf("app.SelectTab(%s, %d)", goString(sel), p.Index) })
 	case *automation.TypeParams:
 		masked := false
 		r, err := g.step(p.Window, p.Selector, p.Snapshot, func(a *App) {
@@ -1033,6 +1036,16 @@ func outline(a *App, all, bounds bool) string {
 			b.WriteByte('\n')
 			depth++
 			named = v.Props.Role != driver.RoleNone && v.Props.Label == "" && v.Kind != KindText
+			if v.Kind == KindNative && v.Component == driver.TabBarComponent {
+				titles, selected := tabBarTabs(v)
+				for i, title := range titles {
+					fmt.Fprintf(&b, "%s- tab %q", strings.Repeat("  ", depth), title)
+					if i == selected {
+						b.WriteString(" selected")
+					}
+					b.WriteByte('\n')
+				}
+			}
 		}
 		for _, c := range v.Children {
 			walk(c, depth, named)
@@ -1042,6 +1055,24 @@ func outline(a *App, all, bounds bool) string {
 		walk(r, 0, false)
 	}
 	return b.String()
+}
+
+// tabBarTabs returns the titles of v's tabs in order and the selected one's index, or -1 when none is selected.
+func tabBarTabs(v *View) (titles []string, selected int) {
+	items, _ := v.NativeProps["items"].([]any)
+	for _, item := range items {
+		tab, _ := item.(map[string]any)
+		title, _ := tab["title"].(string)
+		titles = append(titles, title)
+	}
+	selected = -1
+	switch index := v.NativeProps["selectedIndex"].(type) {
+	case float64:
+		selected = int(index)
+	case int:
+		selected = index
+	}
+	return titles, selected
 }
 
 // listed reports whether a snapshot lists v when it lists the named views alone.

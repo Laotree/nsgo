@@ -213,6 +213,51 @@ func TestAgentTakesSteps(t *testing.T) {
 	result(t, g, automation.Wait, automation.WaitParams{Selector: "text:Count: 9", Gone: true}, nil)
 }
 
+// A native tab bar's tabs show in order with the selected one marked, and select_tab switches them.
+func TestAgentSelectTab(t *testing.T) {
+	app := Start(t, func(cx *core.Scope) core.Node {
+		selected := core.NewSignal(cx, 0)
+		return core.View{Children: []core.Node{
+			core.Show{When: func() bool { return selected.Get() == 1 },
+				Then: func(*core.Scope) core.Node { return core.Text{Content: "Second page"} },
+				Else: func(*core.Scope) core.Node { return core.Text{Content: "First page"} }},
+			core.TabBar{TestID: "tabs", Items: []core.TabBarItem{{Title: "First"}, {Title: "Second"}},
+				Selected: selected.Get, OnChange: selected.Set, Style: core.Style{Height: core.Pt(50)}},
+			core.View{TestID: "plain", Role: core.RoleButton, Style: core.Style{Width: core.Pt(44), Height: core.Pt(44)}, OnPress: func(core.PressEvent) {}},
+		}}
+	}, PendingAlerts(), Environment(core.Environment{OS: core.OSIOS, Idiom: core.IdiomPhone}))
+	g := newAgent()
+	t.Cleanup(g.close)
+	g.serve(1, app, "Tabs")
+
+	var snap automation.SnapshotResult
+	result(t, g, automation.Snapshot, automation.SnapshotParams{}, &snap)
+	first, second := strings.Index(snap.Text, `- tab "First" selected`), strings.Index(snap.Text, `- tab "Second"`)
+	if first < 0 || second < 0 || first > second || strings.Contains(snap.Text, `- tab "Second" selected`) || !strings.Contains(snap.Text, "First page") {
+		t.Fatalf("initial snapshot:\n%s", snap.Text)
+	}
+
+	var step automation.StepResult
+	result(t, g, automation.SelectTab, automation.SelectTabParams{Selector: "id:tabs", Index: 1, Snapshot: true}, &step)
+	if step.Line != `app.SelectTab("id:tabs", 1)` || !strings.Contains(step.Snapshot, "Second page") ||
+		!strings.Contains(step.Snapshot, `- tab "Second" selected`) || strings.Contains(step.Snapshot, `- tab "First" selected`) {
+		t.Fatalf("select_tab: %+v", step)
+	}
+	for _, c := range []struct {
+		params automation.SelectTabParams
+		want   string
+	}{
+		{automation.SelectTabParams{Selector: "id:tabs", Index: 2}, "outside the bar's 2 tabs"},
+		{automation.SelectTabParams{Selector: "id:plain", Index: 0}, "not a mobile.TabBar"},
+		{automation.SelectTabParams{Selector: "id:none", Index: 0}, `no view shown matches "id:none"`},
+	} {
+		a := call(t, g, automation.SelectTab, c.params)
+		if a.Error == nil || !strings.Contains(a.Error.Message, c.want) {
+			t.Errorf("select_tab %+v: %+v, want %q", c.params, a.Error, c.want)
+		}
+	}
+}
+
 func TestAgentFailures(t *testing.T) {
 	g, _, _ := serving(t)
 	for _, c := range []struct {

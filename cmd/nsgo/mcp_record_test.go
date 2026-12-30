@@ -118,6 +118,21 @@ func TestRecorded(t *testing.T) {
 	}
 }
 
+// A recorded select_tab exports as the nsgotest call that switches the tab.
+func TestMCPRecordSelectTab(t *testing.T) {
+	dir := t.TempDir()
+	writeFiles(t, dir, map[string]string{"main.go": appMain})
+	cs := connectMCPIn(t, &fakeBridge{}, dir)
+	tool(t, cs, automation.Record, nil)
+	if text, failed := tool(t, cs, automation.SelectTab, map[string]any{"selector": "id:tabs", "index": 1}); failed || !strings.Contains(text, `app.SelectTab("id:tabs", 1)`) {
+		t.Fatalf("select_tab: %s", text)
+	}
+	text, failed := tool(t, cs, automation.Export, nil)
+	if failed || !strings.Contains(text, `app.SelectTab("id:tabs", 1)`) {
+		t.Fatalf("export:\n%s", text)
+	}
+}
+
 func TestMCPExportFile(t *testing.T) {
 	dir := t.TempDir()
 	writeFiles(t, dir, map[string]string{"main.go": appMain})
