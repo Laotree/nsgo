@@ -6,6 +6,8 @@ import (
 	"bufio"
 	"bytes"
 	"encoding/json"
+	"fmt"
+	"io"
 	"slices"
 	"strconv"
 	"strings"
@@ -17,6 +19,7 @@ import (
 	"github.com/nsgo-dev/nsgo/internal/devtools"
 	"github.com/nsgo-dev/nsgo/internal/driver"
 	"github.com/nsgo-dev/nsgo/internal/engine"
+	"github.com/nsgo-dev/nsgo/internal/logging"
 )
 
 // devDevtools is "1" in nsgo dev -devtools's builds, set with -ldflags -X.
@@ -240,11 +243,15 @@ func causalLimit(n int) int {
 	return n
 }
 
+// maxDevOutPending bounds the messages waiting for a post. An automation answer is always queued because its caller waits for it.
+const maxDevOutPending = 4 << 20
+
 // devOut sends the page and the automation messages: one goroutine posts what gathered while the last post was on its way, so the graph never waits for the network.
 type devOut struct {
 	server      string
 	mu          sync.Mutex
 	pending     bytes.Buffer
+	sending     int
 	wake, hurry chan struct{}
 }
 
@@ -259,6 +266,11 @@ func (o *devOut) queue(m devMessage, now bool) {
 		return
 	}
 	o.mu.Lock()
+	retained := o.pending.Len() + o.sending
+	if !now && retained > 0 && retained+len(data)+1 > maxDevOutPending {
+		o.mu.Unlock()
+		return
+	}
 	o.pending.Write(data)
 	o.pending.WriteByte('\n')
 	o.mu.Unlock()
@@ -275,6 +287,7 @@ func (o *devOut) queue(m devMessage, now bool) {
 }
 
 func (o *devOut) run() {
+	failing := false
 	for range o.wake {
 		// Commits come every frame: a quarter of a second's go in one post, unless an answer hurries it.
 		wait := time.NewTimer(250 * time.Millisecond)
@@ -283,17 +296,55 @@ func (o *devOut) run() {
 		case <-o.hurry:
 			wait.Stop()
 		}
-		o.mu.Lock()
-		body := bytes.Clone(o.pending.Bytes())
-		o.pending.Reset()
-		o.mu.Unlock()
-		if len(body) == 0 {
-			continue
-		}
-		if resp, err := devtools.Fetch("POST", o.server+"/_nsgo/devtools/out", "application/x-ndjson", bytes.NewReader(body)); err == nil {
-			resp.Body.Close()
+		for delay := 250 * time.Millisecond; !o.flush(&failing); delay = min(2*delay, 5*time.Second) {
+			time.Sleep(delay)
 		}
 	}
+}
+
+// flush posts every pending message as one request and reports whether the server took them. A failed post stays ahead of newer messages so the next attempt sends all of them in order.
+func (o *devOut) flush(failing *bool) bool {
+	o.mu.Lock()
+	body := bytes.Clone(o.pending.Bytes())
+	o.pending.Reset()
+	o.sending = len(body)
+	o.mu.Unlock()
+	if len(body) == 0 {
+		return true
+	}
+	if err := o.post(body); err != nil {
+		o.mu.Lock()
+		var next bytes.Buffer
+		next.Write(body)
+		next.Write(o.pending.Bytes())
+		o.pending = next
+		o.sending = 0
+		o.mu.Unlock()
+		if !*failing {
+			logging.Errorf("nsgo dev: sending DevTools messages failed, retrying: %v", err)
+		}
+		*failing = true
+		return false
+	}
+	o.mu.Lock()
+	o.sending = 0
+	o.mu.Unlock()
+	*failing = false
+	return true
+}
+
+// post sends one request to /_nsgo/devtools/out, failing when the server does not answer it with a 2xx status.
+func (o *devOut) post(body []byte) error {
+	resp, err := devtools.Fetch("POST", o.server+"/_nsgo/devtools/out", "application/x-ndjson", bytes.NewReader(body))
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode < 200 || resp.StatusCode > 299 {
+		msg, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
+		return fmt.Errorf("%s: %s", resp.Status, strings.TrimSpace(string(msg)))
+	}
+	return nil
 }
 
 // devOverlays is the process-wide DevTools overlay controller, active under -highlight, -layout or -devtools.
