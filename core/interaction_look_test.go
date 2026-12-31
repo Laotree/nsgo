@@ -81,6 +81,198 @@ func TestInteractionLookVisualOnlyPatches(t *testing.T) {
 	}
 }
 
+func mountInteractionLook(t *testing.T, view View) (driver.ViewStyle, *driver.InteractionLook) {
+	t.Helper()
+	s := NewRoot(RootOptions{})
+	defer s.Dispose()
+	tr := NewTree(s, nil)
+	var ref Ref
+	view.Ref = &ref
+	tr.Mount(func(cx *Scope) Node { return view })
+	tr.Resize(Size{Width: 300, Height: 200}, Geometry{})
+	b := tr.Commit()
+	vs := viewStyles(b)[ref.n.id]
+	if vs == nil {
+		t.Fatal("no view style")
+	}
+	return *vs, vs.Interaction
+}
+
+func TestInteractionLookKeepsStatesThatOutrankHoverAndActive(t *testing.T) {
+	restBg, hoverBg, activeBg := RGB(0xffffff), RGB(0xeeeeee), RGB(0xdddddd)
+	highBg, hoverBorder, activeBorder := RGB(0x3366ff), RGB(0x00aa44), RGB(0xaa3300)
+	type stateCase struct {
+		name  string
+		apply func(*View)
+		set   func(*Style)
+	}
+	high := func(st *Style) {
+		st.Hover = &Style{Background: hoverBg, BorderColor: hoverBorder, Opacity: Alpha(0.5)}
+		st.Active = &Style{Background: activeBg, BorderColor: activeBorder, Opacity: Alpha(0.7)}
+	}
+	cases := []stateCase{
+		{"AriaSelected", func(v *View) { v.Selected = func() bool { return true } }, func(st *Style) { st.AriaSelected = &Style{Background: highBg} }},
+		{"AriaChecked", func(v *View) { v.Checked = func() bool { return true } }, func(st *Style) { st.AriaChecked = &Style{Background: highBg} }},
+		{"Pressed", func(v *View) { v.Pressed = func() bool { return true } }, func(st *Style) { st.Pressed = &Style{Background: highBg} }},
+		{"Expanded", func(v *View) { v.Expanded = func() bool { return true } }, func(st *Style) { st.Expanded = &Style{Background: highBg} }},
+		{"AriaBusy", func(v *View) { v.Busy = func() bool { return true } }, func(st *Style) { st.AriaBusy = &Style{Background: highBg} }},
+		{"AriaInvalid", func(v *View) { v.Invalid = func() bool { return true } }, func(st *Style) { st.AriaInvalid = &Style{Background: highBg} }},
+		{"Data", func(v *View) {
+			v.PartStates = func() PartStates { return PartStates{Data: []string{"active"}} }
+		}, func(st *Style) {
+			st.Data = []DataStyle{{Name: "active", Style: &Style{Background: highBg}}}
+		}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			view := View{
+				OnPress: func(PressEvent) {},
+				Style:   Style{Width: Pt(100), Height: Pt(40), Background: restBg},
+			}
+			high(&view.Style)
+			tc.apply(&view)
+			tc.set(&view.Style)
+			vs, look := mountInteractionLook(t, view)
+			if vs.Background != highBg {
+				t.Fatalf("rest background = %#x, want the %s background %#x", vs.Background, tc.name, highBg)
+			}
+			if look == nil || look.Hover == nil || look.Active == nil {
+				t.Fatalf("look = %+v, want hover and active patches", look)
+			}
+			if look.Hover.HasBackground || look.Active.HasBackground {
+				t.Fatalf("patches override the %s background: hover=%+v active=%+v", tc.name, look.Hover, look.Active)
+			}
+			if !look.Hover.HasBorderColor || look.Hover.BorderColor != hoverBorder || !look.Hover.HasOpacity || look.Hover.Opacity != 0.5 {
+				t.Fatalf("hover patch = %+v, want the state's untouched border and opacity", look.Hover)
+			}
+			if !look.Active.HasBorderColor || look.Active.BorderColor != activeBorder || !look.Active.HasOpacity || look.Active.Opacity != 0.7 {
+				t.Fatalf("active patch = %+v, want the state's untouched border and opacity", look.Active)
+			}
+			if hovered := look.Apply(vs, true, false); hovered.Background != highBg || hovered.BorderColor != hoverBorder || hovered.Opacity != 0.5 {
+				t.Fatalf("hovered style = %+v", hovered)
+			}
+			if active := look.Apply(vs, false, true); active.Background != highBg || active.BorderColor != activeBorder || active.Opacity != 0.7 {
+				t.Fatalf("active style = %+v", active)
+			}
+		})
+	}
+}
+
+func TestInteractionLookSendsNoPatchCoveredByHigherState(t *testing.T) {
+	restBg, hoverBg, activeBg, highBg := RGB(0xffffff), RGB(0xeeeeee), RGB(0xdddddd), RGB(0x3366ff)
+	view := View{
+		Selected: func() bool { return true },
+		OnPress:  func(PressEvent) {},
+		Style: Style{
+			Width: Pt(100), Height: Pt(40), Background: restBg,
+			Hover:        &Style{Background: hoverBg},
+			Active:       &Style{Background: activeBg},
+			AriaSelected: &Style{Background: highBg},
+		},
+	}
+	vs, look := mountInteractionLook(t, view)
+	if vs.Background != highBg {
+		t.Fatalf("rest background = %#x, want %#x", vs.Background, highBg)
+	}
+	if look != nil {
+		t.Fatalf("look = %+v, want no patch when the higher state covers every hover and active property", look)
+	}
+}
+
+func TestInteractionLookMatchesEngineWithHigherState(t *testing.T) {
+	s := NewRoot(RootOptions{})
+	defer s.Dispose()
+	tr := NewTree(s, nil)
+	var ref Ref
+	restBg, hoverBg, activeBg, highBg := RGB(0xffffff), RGB(0xeeeeee), RGB(0xdddddd), RGB(0x3366ff)
+	hoverBorder, restBorder := RGB(0x00aa44), RGB(0xcccccc)
+	tr.Mount(func(cx *Scope) Node {
+		return View{
+			Ref:      &ref,
+			Selected: func() bool { return true },
+			OnPress:  func(PressEvent) {},
+			Style: Style{
+				Width: Pt(100), Height: Pt(40), Background: restBg, BorderWidth: 1, BorderColor: restBorder,
+				Hover:        &Style{Background: hoverBg, BorderColor: hoverBorder},
+				Active:       &Style{Background: activeBg, Opacity: Alpha(0.6)},
+				AriaSelected: &Style{Background: highBg, Opacity: Alpha(0.8)},
+			},
+		}
+	})
+	tr.Resize(Size{Width: 300, Height: 200}, Geometry{})
+	vs := viewStyles(tr.Commit())[ref.n.id]
+	if vs == nil || vs.Interaction == nil {
+		t.Fatalf("expected an InteractionLook, got %+v", vs)
+	}
+	look := vs.Interaction
+	check := func(phase string, hovered, active bool, want *driver.ViewStyle) {
+		t.Helper()
+		got := look.Apply(*vs, hovered, active)
+		if got.Background != want.Background || got.BorderColor != want.BorderColor || got.BorderColors != want.BorderColors ||
+			got.Opacity != want.Opacity || got.Transform != want.Transform {
+			t.Fatalf("%s: Apply = background %#x border %#x opacity %v, engine = background %#x border %#x opacity %v",
+				phase, got.Background, got.BorderColor, got.Opacity, want.Background, want.BorderColor, want.Opacity)
+		}
+	}
+	if vs.Background != highBg || vs.Opacity != 0.8 || vs.BorderColor != restBorder {
+		t.Fatalf("rest style = background %#x border %#x opacity %v", vs.Background, vs.BorderColor, vs.Opacity)
+	}
+	check("rest", false, false, vs)
+
+	tr.Dispatch(driver.Event{Kind: driver.EventMouseEnter, ID: ref.n.id})
+	tr.Commit()
+	hovered := ref.n.viewStyle()
+	check("hover", true, false, &hovered)
+	if hovered.Background != highBg || hovered.BorderColor != hoverBorder || hovered.Opacity != 0.8 {
+		t.Fatalf("engine hover = background %#x border %#x opacity %v", hovered.Background, hovered.BorderColor, hovered.Opacity)
+	}
+
+	tr.Dispatch(driver.Event{Kind: driver.EventPressDown, ID: ref.n.id})
+	tr.Commit()
+	pressed := ref.n.viewStyle()
+	check("active", true, true, &pressed)
+	if pressed.Background != highBg || pressed.BorderColor != hoverBorder || pressed.Opacity != 0.8 {
+		t.Fatalf("engine active = background %#x border %#x opacity %v", pressed.Background, pressed.BorderColor, pressed.Opacity)
+	}
+}
+
+func TestInteractionLookLetsHoverCoverLowerStates(t *testing.T) {
+	restBg, hoverBg, activeBg := RGB(0xffffff), RGB(0xeeeeee), RGB(0xdddddd)
+	selectedBg, checkedBg := RGB(0x3366ff), RGB(0xaa3366)
+	for _, tc := range []struct {
+		name   string
+		apply  func(*View)
+		set    func(*Style)
+		restBg Color
+	}{
+		{"Selected", func(v *View) { v.Selected = func() bool { return true } }, func(st *Style) { st.Selected = &Style{Background: selectedBg} }, selectedBg},
+		{"Checked", func(v *View) { v.Checked = func() bool { return true } }, func(st *Style) { st.Checked = &Style{Background: checkedBg} }, checkedBg},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			view := View{
+				OnPress: func(PressEvent) {},
+				Style: Style{
+					Width: Pt(100), Height: Pt(40), Background: restBg,
+					Hover:  &Style{Background: hoverBg},
+					Active: &Style{Background: activeBg},
+				},
+			}
+			tc.apply(&view)
+			tc.set(&view.Style)
+			vs, look := mountInteractionLook(t, view)
+			if vs.Background != tc.restBg {
+				t.Fatalf("rest background = %#x, want the %s background %#x", vs.Background, tc.name, tc.restBg)
+			}
+			if look == nil || look.Hover == nil || !look.Hover.HasBackground || look.Hover.Background != hoverBg {
+				t.Fatalf("look = %+v, want hover to cover %s", look, tc.name)
+			}
+			if active := look.Apply(vs, true, true); active.Background != activeBg {
+				t.Fatalf("active style = %+v, want active background %#x", active, activeBg)
+			}
+		})
+	}
+}
+
 func TestInteractionLookSkipsLayoutDisabledAndTransition(t *testing.T) {
 	s := NewRoot(RootOptions{})
 	tr := NewTree(s, nil)

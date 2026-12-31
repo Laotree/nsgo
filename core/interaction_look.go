@@ -1,6 +1,10 @@
 package core
 
-import "github.com/nsgo-dev/nsgo/internal/driver"
+import (
+	"slices"
+
+	"github.com/nsgo-dev/nsgo/internal/driver"
+)
 
 // interactionLookSingle packs an InteractionLook with its Rest patch and one
 // state patch (Hover or Active) into a single heap allocation.
@@ -31,8 +35,8 @@ func (n *node) interactionLook(current driver.ViewStyle, prev *driver.Interactio
 	if (!hasHover && !hasActive) || s.GroupStyle != nil || current.Effects != nil || current.Transition != (driver.Transition{}) {
 		return nil
 	}
-	p := n.labelProps()
-	if p.Disabled || n.part.Disabled {
+	p, shown := n.interactionLookState()
+	if p.Disabled {
 		return nil
 	}
 	var restStyleVal Style
@@ -67,13 +71,15 @@ func (n *node) interactionLook(current driver.ViewStyle, prev *driver.Interactio
 		}
 	}
 
+	styles := s.states()
+
 	var hoverPatch, activePatch driver.VisualPatch
 	var okHover, okActive bool
 	if hasHover {
-		okHover = fillVisualOnlyPatch(&hoverPatch, restStyle, s.Hover, restVS, n.frame.Size, n.color, n.rtl, pal)
+		okHover = fillInteractionPatch(&hoverPatch, restStyle, s.Hover, restVS, n.frame.Size, n.color, n.rtl, pal, hoverStateSlot, styles, &shown)
 	}
 	if hasActive {
-		okActive = fillVisualOnlyPatch(&activePatch, restStyle, s.Active, restVS, n.frame.Size, n.color, n.rtl, pal)
+		okActive = fillInteractionPatch(&activePatch, restStyle, s.Active, restVS, n.frame.Size, n.color, n.rtl, pal, activeStateSlot, styles, &shown)
 	}
 	if !okHover && !okActive {
 		return nil
@@ -119,6 +125,57 @@ func newInteractionLook(rest driver.VisualPatch, hasHover bool, hover driver.Vis
 		b.look.Active = &b.patch
 	}
 	return &b.look
+}
+
+// The slots of Hover and Active in Style's state slots.
+const (
+	hoverStateSlot  = 4
+	activeStateSlot = 7
+)
+
+// hasStatesAfter reports whether any shown state style merges after rank.
+func hasStatesAfter(styles stateSet, shown *shownStates, rank int) bool {
+	disabled := stateCount - 1
+	for i := rank + 1; i < disabled; i++ {
+		if shown.on[i] && *styles.slots[i] != nil {
+			return true
+		}
+	}
+	if styles.data != nil && len(shown.data) > 0 {
+		for _, d := range *styles.data {
+			if d.Style != nil && slices.Contains(shown.data, d.Name) {
+				return true
+			}
+		}
+	}
+	return shown.on[disabled] && *styles.slots[disabled] != nil
+}
+
+// applyStatesAfter merges the shown state styles that rank after rank into out, in merge order.
+func applyStatesAfter(out *Style, styles stateSet, shown *shownStates, rank int) {
+	disabled := stateCount - 1
+	for i := rank + 1; i < disabled; i++ {
+		if shown.on[i] && *styles.slots[i] != nil {
+			mergeStateStyle(out, *styles.slots[i])
+		}
+	}
+	if styles.data != nil && len(shown.data) > 0 {
+		for _, d := range *styles.data {
+			if d.Style != nil && slices.Contains(shown.data, d.Name) {
+				mergeStateStyle(out, d.Style)
+			}
+		}
+	}
+	if shown.on[disabled] && *styles.slots[disabled] != nil {
+		mergeStateStyle(out, *styles.slots[disabled])
+	}
+}
+
+func mergeStateStyle(out *Style, st *Style) {
+	if st.hasBackground() && st.Gradients == nil {
+		out.Gradients = nil
+	}
+	*out = mergeStyles(*out, *st)
 }
 
 // resolveWithoutHoverActive resolves n's style with hovered and pressed cleared
@@ -354,6 +411,28 @@ func fillVisualOnlyPatch(out *driver.VisualPatch, restStyle, stateStyle *Style, 
 	return true
 }
 
+// fillInteractionPatch computes a state's visual patch with any shown states
+// that outrank it merged over the state. Without such states it takes the
+// allocation-free fast path.
+func fillInteractionPatch(out *driver.VisualPatch, restStyle, stateStyle *Style, restVS driver.ViewStyle, size Size, color Color, rtl bool, pal driver.ColorLookup, rank int, styles stateSet, shown *shownStates) bool {
+	if !hasStatesAfter(styles, shown, rank) {
+		return fillVisualOnlyPatch(out, restStyle, stateStyle, restVS, size, color, rtl, pal)
+	}
+	merged := mergeStyles(*restStyle, *stateStyle)
+	applyStatesAfter(&merged, styles, shown, rank)
+	if merged.hasZeroSentinel() {
+		merged = merged.unzeroed()
+	}
+	targetVS := merged.viewStyleWithPalette(size, color, rtl, pal)
+	targetVS.Clip = restVS.Clip
+	targetVS.Material, targetVS.Elevation = restVS.Material, restVS.Elevation
+	targetVS.Hidden = restVS.Hidden
+	if targetVS.Effects != nil {
+		return false
+	}
+	return visualPatchDiff(out, restVS, targetVS)
+}
+
 func fillVisualPatchSlow(out *driver.VisualPatch, restStyle Style, stateStyle *Style, restVS driver.ViewStyle, size Size, color Color, rtl bool, pal driver.ColorLookup) bool {
 	merged := mergeStyles(restStyle, *stateStyle)
 	if merged.hasZeroSentinel() {
@@ -366,7 +445,10 @@ func fillVisualPatchSlow(out *driver.VisualPatch, restStyle Style, stateStyle *S
 	if targetVS.Effects != nil {
 		return false
 	}
+	return visualPatchDiff(out, restVS, targetVS)
+}
 
+func visualPatchDiff(out *driver.VisualPatch, restVS, targetVS driver.ViewStyle) bool {
 	var patch driver.VisualPatch
 	changed := false
 	if targetVS.Background != restVS.Background {

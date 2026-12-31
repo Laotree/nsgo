@@ -207,6 +207,30 @@ func (n *node) labelProps() driver.ViewProps {
 	return p
 }
 
+// stateProps returns n's view props with its part states, as restyle resolves them.
+func (n *node) stateProps() driver.ViewProps {
+	p := n.labelProps()
+	p.Checked = p.Checked || n.part.Checked
+	p.Indeterminate = p.Indeterminate || n.part.Indeterminate
+	p.Selected = p.Selected || n.part.Selected
+	p.Disabled = p.Disabled || n.part.Disabled
+	p.Invalid = p.Invalid || n.part.Invalid
+	return p
+}
+
+// interactionLookState returns n's view props with its part states and the states it shows for its native interaction look.
+func (n *node) interactionLookState() (driver.ViewProps, shownStates) {
+	p := n.stateProps()
+	st := n.states
+	if n.part.Hovered {
+		st |= stateHovered
+	}
+	if n.part.Focused {
+		st |= stateFocused
+	}
+	return p, statesOf(st, &p, n.part.Data)
+}
+
 // labelScratch holds reusable temporary maps and slice buffers for Tree.updateLabels
 // so steady-state commits with mounted labelled controls avoid per-commit allocations.
 // All *node and string entries are cleared before updateLabels returns.

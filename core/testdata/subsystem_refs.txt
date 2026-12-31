@@ -2266,12 +2266,11 @@ node.insetParent node
 node.insetParent node.isRoot
 node.insetParent node.nativeParent
 node.insetParent node.style
-node.interactionLook PartStates.Disabled
 node.interactionLook node
 node.interactionLook node.color
 node.interactionLook node.confines
 node.interactionLook node.frame
-node.interactionLook node.labelProps
+node.interactionLook node.interactionLookState
 node.interactionLook node.palette
 node.interactionLook node.rtl
 node.interactionLook node.states
@@ -2279,7 +2278,6 @@ node.interactionLook node.style
 node.interactionLook node.takesPresses
 node.interactionLook nodeExtra.elevation
 node.interactionLook nodeExtra.material
-node.interactionLook nodeExtra.part
 node.invalidateLayout node
 node.invalidateLayout node.lstate
 node.layoutRounds node
