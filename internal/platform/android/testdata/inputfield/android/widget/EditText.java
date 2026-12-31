@@ -165,7 +165,8 @@ public class EditText extends View {
     public java.util.Locale getTextLocale() { return textLocale; }
     public void setCursorVisible(boolean visible) {}
     private Drawable cursor = new Drawable();
-    public void setTextCursorDrawable(Drawable drawable) { cursor = drawable; }
+    public int cursorDrawableSets;
+    public void setTextCursorDrawable(Drawable drawable) { cursor = drawable; cursorDrawableSets++; }
     public Drawable getTextCursorDrawable() { return cursor; }
     public int highlightColor = 9;
     public int getHighlightColor() { return highlightColor; }

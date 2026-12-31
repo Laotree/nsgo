@@ -59,6 +59,8 @@ public class View {
     public int getWidth() { return 0; }
     public int getHeight() { return 0; }
     public void scrollTo(int x, int y) {}
+    public int invalidations;
+    public void invalidate() { invalidations++; }
     public boolean hasFocus() { return focused; }
     public boolean isEnabled() { return enabled; }
 

@@ -4,6 +4,7 @@ import android.content.ClipboardManager;
 import android.content.Context;
 import android.content.res.ColorStateList;
 import android.graphics.Canvas;
+import android.graphics.ColorFilter;
 import android.graphics.Rect;
 import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.Drawable;
@@ -94,6 +95,54 @@ final class InputField extends EditText {
         void contextMenu(float x, float y, int edits);
     }
 
+    /**
+     * A cursor drawable whose color can change in place.
+     * TextView keeps the first cursor drawable that it draws.
+     * Without a custom color, it draws the theme's cursor.
+     */
+    private static final class CaretDrawable extends Drawable {
+        private final Drawable theme;
+        private final ColorDrawable color;
+        private boolean custom;
+
+        CaretDrawable(Drawable theme, float density) {
+            this.theme = theme;
+            color = new ColorDrawable() {
+                @Override public int getIntrinsicWidth() {
+                    return Math.round(2 * density);
+                }
+            };
+        }
+
+        void setColor(int argb, boolean custom) {
+            this.custom = custom;
+            if (custom) color.setColor(argb);
+            invalidateSelf();
+        }
+
+        private Drawable shown() {
+            return custom || theme == null ? color : theme;
+        }
+
+        @Override public void draw(Canvas canvas) {
+            Drawable shown = shown();
+            shown.setBounds(getBounds());
+            shown.draw(canvas);
+        }
+
+        @Override public int getIntrinsicWidth() { return shown().getIntrinsicWidth(); }
+
+        @Override public int getIntrinsicHeight() { return shown().getIntrinsicHeight(); }
+
+        @Override public boolean getPadding(Rect padding) { return shown().getPadding(padding); }
+
+        @Override public void setAlpha(int alpha) { shown().setAlpha(alpha); }
+
+        @Override public void setColorFilter(ColorFilter filter) { shown().setColorFilter(filter); }
+
+        @Override public int getOpacity() { return shown().getOpacity(); }
+    }
+
     /** core.SubmitBehavior's codes, as InputConfig.Submit resolves them. */
     static final int SUBMIT = 1, BLUR_AND_SUBMIT = 2, NEWLINE = 3;
 
@@ -121,10 +170,10 @@ final class InputField extends EditText {
     private Locale numberLocale;
     /** The input type last set, which TextView forgets as it turns read-only. */
     private int inputType = InputType.TYPE_CLASS_TEXT;
-    /** The theme's colors and cursor, for a color the app takes back. */
+    /** The theme's colors and handles, for values the app takes back. */
     private final ColorStateList themeHint;
     private final int themeHighlight;
-    private Drawable themeCursor;
+    private CaretDrawable caretDrawable;
     private Drawable[] themeHandles;
     private int caretTint;
     private boolean inComposition;
@@ -823,15 +872,18 @@ final class InputField extends EditText {
         if (placeholderColor != 0) setHintTextColor(Text.argb(placeholderColor));
         else setHintTextColor(themeHint);
         setCursorVisible(!hideCaret);
-        if (caretColor != caretTint && Build.VERSION.SDK_INT >= 29) {
-            if (caretTint == 0) themeCursor = getTextCursorDrawable();
-            caretTint = caretColor;
-            setTextCursorDrawable(caretColor == 0 ? themeCursor : new ColorDrawable(Text.argb(caretColor)) {
-                @Override
-                public int getIntrinsicWidth() {
-                    return Math.round(2 * density);
-                }
-            });
+        if (Build.VERSION.SDK_INT >= 29) {
+            boolean changed = caretDrawable == null;
+            if (changed) {
+                caretDrawable = new CaretDrawable(getTextCursorDrawable(), density);
+                setTextCursorDrawable(caretDrawable);
+            }
+            if (caretColor != caretTint) {
+                caretTint = caretColor;
+                changed = true;
+                caretDrawable.setColor(Text.argb(caretColor), caretColor != 0);
+            }
+            if (changed) invalidate();
         }
         if (highlight != 0) {
             int c = Text.argb(highlight);
