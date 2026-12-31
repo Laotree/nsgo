@@ -407,6 +407,11 @@ func (t *Tree) dispatchScroll(n *node, ev driver.Event) {
 	if ln := n.list; ln != nil && ln.st.watchesScrollOwnership() {
 		ln.st.scrollLifecycle(ev.Kind, n.owner.rt.clock.Now())
 	}
+	for _, dep := range sc.dependents {
+		if !dep.view.deleted {
+			dep.st.scrollLifecycle(ev.Kind, n.owner.rt.clock.Now())
+		}
+	}
 	switch ev.Kind {
 	case driver.EventScrollDragStart:
 		sc.dragging = true

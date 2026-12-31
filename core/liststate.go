@@ -159,6 +159,9 @@ type listPin struct {
 	// animating: an animated scroll the platform has not landed yet; the
 	// pin follows by retargeting it.
 	animating bool
+	// endReady marks a parent-viewport end pin that needed no move on the
+	// previous pass. The pin ends when the next pass agrees.
+	endReady bool
 }
 
 // pinSlack is how far a reported offset may be from a pinned one and
@@ -1042,9 +1045,14 @@ func (s *listState) endOffset() Points {
 	case s.inverted:
 		return -s.inset[0]
 	case s.parent:
-		return min(max(s.contentLen()+s.keyboard-s.viewport, s.limits[0]), s.limits[1])
+		return min(max(s.parentEnd(), s.limits[0]), s.limits[1])
 	}
 	return s.ownEnd()
+}
+
+// parentEnd is the offset that puts a parent-viewport list's end at the viewport's end.
+func (s *listState) parentEnd() Points {
+	return s.contentLen() + s.keyboard - s.viewport
 }
 
 func (s *listState) targetOffset(p *listPin) Points {
@@ -1134,6 +1142,20 @@ func (s *listState) followPin(anchored Points) (by Points, to Points, retarget b
 	d := target - s.offset
 	if d != 0 {
 		s.jump(target)
+	}
+	if s.parent && p.end {
+		// The outer view can clamp a target or measure rows a pass later.
+		// Send the target directly and keep the pin until a pass agrees.
+		atEnd := d == 0 && s.parentEnd() <= s.limits[1] && s.viewportMeasured()
+		settled := atEnd && p.endReady && p.at == target
+		p.at, p.endReady = target, atEnd
+		if settled {
+			s.pin = nil
+		}
+		if d != 0 {
+			return 0, target, true
+		}
+		return 0, 0, false
 	}
 	p.at = target
 	if s.viewportMeasured() {

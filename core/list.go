@@ -1007,7 +1007,8 @@ func (t *Tree) updateList(v *node) bool {
 	if retarget != nil {
 		st.cancelFollowAnim()
 		if st.parent {
-			outerTo = &driver.MountItem{Kind: driver.ItemScrollTo, ID: outer.view.id, Point: ln.along(outer.start + *retarget), Animated: true}
+			animated := st.pin != nil && st.pin.animating
+			outerTo = &driver.MountItem{Kind: driver.ItemScrollTo, ID: outer.view.id, Point: ln.along(outer.start + *retarget), Animated: animated}
 		} else {
 			clearFollowTo()
 			t.scrollTo(v, ln.along(*retarget), true)
