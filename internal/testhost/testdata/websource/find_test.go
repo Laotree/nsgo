@@ -86,4 +86,52 @@ func TestFindInPage(t *testing.T) {
 	if got := find(core.WebFind{}); got.err != nil || got.found != (core.WebFindResult{}) {
 		t.Errorf("the end of the search answered %+v", got)
 	}
+	t.Run("scrolls the match into sight", func(t *testing.T) {
+		page.scope.Post(func() {
+			page.source.Set(core.WebHTML(`<!doctype html><body style="margin:0"><p style="margin:0">upper</p><div style="height:2000px"></div><p style="margin:0">lower</p><div id="box" style="height:80px; overflow:auto; margin-top:20px"><div style="height:600px"></div><p style="margin:0">inside</p></div></body>`, ""))
+		})
+		page.loaded(t, app, `"upperlowerinside"`, false)
+		evaluate := func(script string) string {
+			t.Helper()
+			type reply struct {
+				json string
+				err  error
+			}
+			replies := make(chan reply, 1)
+			page.scope.Post(func() {
+				page.ref.Evaluate(script, func(json string, err error) { replies <- reply{json, err} })
+			})
+			app.WaitUntil(10*time.Second, func() bool { return len(replies) > 0 })
+			got := <-replies
+			if got.err != nil {
+				t.Fatal(got.err)
+			}
+			return got.json
+		}
+		visible := `(() => { const s = getSelection(); if (!s.rangeCount) return 0; const r = s.getRangeAt(0).getBoundingClientRect(); return r.top >= 0 && r.left >= 0 && r.bottom <= innerHeight && r.right <= innerWidth ? 1 : 0; })()`
+		scrollY := func() string { return evaluate("Math.round(scrollY)") }
+		findOK := func(text string) {
+			t.Helper()
+			if got := find(core.WebFind{Text: text}); got.err != nil || !got.found.Found {
+				t.Fatalf("finding %q answered %+v, want a match", text, got)
+			}
+			if got := evaluate(visible); got != "1" {
+				t.Errorf("after finding %q the selection is not in sight", text)
+			}
+		}
+		evaluate("window.scrollTo(0, 0)")
+		findOK("upper")
+		if got := scrollY(); got != "0" {
+			t.Errorf("finding an already visible match scrolled to %s, want 0", got)
+		}
+		findOK("lower")
+		if got := scrollY(); got == "0" {
+			t.Error("finding a match below the fold left the page at 0")
+		}
+		findOK("upper")
+		findOK("inside")
+		if got := evaluate(`(() => { const r = getSelection().getRangeAt(0).getBoundingClientRect(); const box = document.getElementById("box"); const b = box.getBoundingClientRect(); return r.top >= b.top && r.left >= b.left && r.bottom <= b.bottom && r.right <= b.right && box.scrollTop > 0 ? 1 : 0; })()`); got != "1" {
+			t.Error("finding a match inside a scroll box did not scroll the box to show it")
+		}
+	})
 }
