@@ -75,6 +75,9 @@ func (s *surface) listenFocus(ls *listeners) {
 				return
 			}
 			e.Call("preventDefault")
+			if active := s.doc.Get("activeElement"); editing(active) {
+				manualKeyboard(active)
+			}
 			// Canceling the press also keeps the browser from moving keyboard focus into an embedded page, so its keys would keep going to the page around it.
 			if !s.doc.Call("hasFocus").Bool() {
 				js.Global().Call("focus")
@@ -96,6 +99,26 @@ func (s *surface) selectsIn(v *view, el js.Value) bool {
 		}
 	}
 	return false
+}
+
+// manualKeyboard sets el's virtual keyboard policy to manual for the click that
+// cancels the press, then restores what was there in a later task. Chrome for
+// Android then keeps the soft keyboard shown or hidden as it was.
+func manualKeyboard(el js.Value) {
+	had := el.Call("hasAttribute", "virtualkeyboardpolicy").Bool()
+	was := el.Call("getAttribute", "virtualkeyboardpolicy")
+	el.Call("setAttribute", "virtualkeyboardpolicy", "manual")
+	var restore js.Func
+	restore = js.FuncOf(func(js.Value, []js.Value) any {
+		restore.Release()
+		if had {
+			el.Call("setAttribute", "virtualkeyboardpolicy", was)
+		} else {
+			el.Call("removeAttribute", "virtualkeyboardpolicy")
+		}
+		return nil
+	})
+	js.Global().Call("setTimeout", restore, 0)
 }
 
 // unfocusable keeps v from taking the focus from the mousedown being handled, whose default starts a text selection too.

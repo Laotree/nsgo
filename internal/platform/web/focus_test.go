@@ -231,3 +231,65 @@ func TestFocusReturnsWithTheKeyboard(t *testing.T) {
 	time.Sleep(30 * time.Millisecond)
 	check("another view clicked", find("other"))
 }
+
+// A press on a pressable view keeps an editable focused element's virtual
+// keyboard policy manual during the press, then restores what was there.
+func TestPressKeepsSoftKeyboardManual(t *testing.T) {
+	doc := js.Global().Get("document")
+	if !doc.Truthy() {
+		t.Skip("no document here: run with nsgo test -target web")
+	}
+	mount := doc.Call("createElement", "div")
+	mount.Set("id", "nsgo-soft-keyboard")
+	setStyle(mount, map[string]string{"width": "200px", "height": "200px"})
+	doc.Get("body").Call("appendChild", mount)
+	defer mount.Call("remove")
+	var field core.Ref
+	var scope *core.Scope
+	s := open(func(cx *core.Scope) core.Node {
+		scope = cx
+		return core.View{Children: []core.Node{
+			core.Input{TestID: "field", Ref: &field, Style: core.Style{Height: core.Pt(30)}},
+			core.View{TestID: "press", Style: core.Style{Height: core.Pt(30)}, OnPress: func(core.PressEvent) {}},
+		}}
+	}, Options{Mount: "#nsgo-soft-keyboard"}, nil)
+	defer s.engine.Close()
+	wait := func(what string, ready func() bool) {
+		t.Helper()
+		deadline := time.Now().Add(5 * time.Second)
+		for !ready() {
+			if time.Now().After(deadline) {
+				t.Fatalf("timed out waiting for %s", what)
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+	}
+	find := func(id string) js.Value { return mount.Call("querySelector", "[data-testid="+id+"]") }
+	wait("the views", func() bool { return find("field").Truthy() && find("press").Truthy() })
+	scope.Post(field.Focus)
+	wait("the field's focus", func() bool {
+		return find("field").Call("contains", doc.Get("activeElement")).Bool()
+	})
+	el := doc.Get("activeElement")
+	press := func() {
+		t.Helper()
+		e := js.Global().Get("MouseEvent").New("mousedown", map[string]any{"bubbles": true, "cancelable": true})
+		find("press").Call("dispatchEvent", e)
+		if !e.Get("defaultPrevented").Bool() {
+			t.Fatal("the press was not prevented")
+		}
+	}
+	press()
+	if got := el.Call("getAttribute", "virtualkeyboardpolicy").String(); got != "manual" {
+		t.Errorf("during the press the keyboard policy is %q, want manual", got)
+	}
+	wait("the keyboard policy to return", func() bool { return !el.Call("hasAttribute", "virtualkeyboardpolicy").Bool() })
+	el.Call("setAttribute", "virtualkeyboardpolicy", "auto")
+	press()
+	if got := el.Call("getAttribute", "virtualkeyboardpolicy").String(); got != "manual" {
+		t.Errorf("during the press with an existing policy the value is %q, want manual", got)
+	}
+	wait("the keyboard policy to restore auto", func() bool {
+		return el.Call("getAttribute", "virtualkeyboardpolicy").String() == "auto"
+	})
+}
