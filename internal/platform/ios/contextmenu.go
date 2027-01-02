@@ -65,6 +65,10 @@ func contextMenuForLocation(_ objc.ID, _ objc.SEL, interaction objc.ID, location
 	if len(entries) == 0 {
 		return 0
 	}
+	// A text input in v keeps its long press and its own edit menu.
+	if onInput(v.native.Send(sel("hitTest:withEvent:"), location, objc.ID(0)), v.native) {
+		return 0
+	}
 	copied := slices.Clone(entries)
 	s := v.surface
 	provider := objcblock.New(func(_ objc.Block, _ objc.ID) objc.ID {
@@ -101,12 +105,15 @@ func contextMenuItemPreview(_ objc.ID, _ objc.SEL, _, config, _ objc.ID) objc.ID
 }
 
 // contextMenuTargetedPreview lifts a detached snapshot of the link's characters
-// rather than the live text view so the surrounding text stays visible in place;
-// 0 has UIKit lift the view.
+// rather than the live text view so the surrounding text stays visible in place,
+// or the view cut to its rounded corners; 0 has UIKit lift the whole view.
 func contextMenuTargetedPreview(config objc.ID) objc.ID {
 	st, ok := contextMenuConfigs[config]
-	if !ok || st.view == nil || st.view.native == 0 || objc.Send[uintptr](st.view.native, sel("window")) == 0 || st.end <= st.start {
+	if !ok || st.view == nil || st.view.native == 0 || objc.Send[uintptr](st.view.native, sel("window")) == 0 {
 		return 0
+	}
+	if st.end <= st.start {
+		return st.view.roundedPreview()
 	}
 	rawRects := st.view.rangeRects(st.start, st.end)
 	rects := make([]contextMenuPreviewRect, len(rawRects))
@@ -118,7 +125,7 @@ func contextMenuTargetedPreview(config objc.ID) objc.ID {
 			H: r.Size.Height,
 		}
 	}
-	union, localRects, cx, cy, ok := linkPreviewLayout(rects)
+	union, localRects, clipRects, cx, cy, ok := linkPreviewLayout(rects)
 	if !ok {
 		return 0
 	}
@@ -128,6 +135,23 @@ func contextMenuTargetedPreview(config objc.ID) objc.ID {
 	}
 	if layer == 0 {
 		return 0
+	}
+	pillColor := uiColor(st.view.linkPreviewBackgroundColor())
+	path := objc.ID(apple.Class("UIBezierPath")).Send(sel("bezierPath"))
+	for _, r := range localRects {
+		sub := objc.ID(apple.Class("UIBezierPath")).Send(
+			sel("bezierPathWithRoundedRect:cornerRadius:"),
+			apple.Rect(r.X, r.Y, r.W, r.H), linkPreviewCornerRadiusFor(r),
+		)
+		path.Send(sel("appendPath:"), sub)
+	}
+	clipPath := objc.ID(apple.Class("UIBezierPath")).Send(sel("bezierPath"))
+	for _, r := range clipRects {
+		sub := objc.ID(apple.Class("UIBezierPath")).Send(
+			sel("bezierPathWithRect:"),
+			apple.Rect(r.X, r.Y, r.W, r.H),
+		)
+		clipPath.Send(sel("appendPath:"), sub)
 	}
 	format := objc.ID(apple.Class("UIGraphicsImageRendererFormat")).Send(sel("preferredFormat"))
 	format.Send(sel("setOpaque:"), false)
@@ -146,6 +170,11 @@ func contextMenuTargetedPreview(config objc.ID) objc.ID {
 		if cg == 0 {
 			return
 		}
+		pillColor.Send(sel("setFill"))
+		path.Send(sel("fill"))
+		// Clip strictly to the unpadded span rects so adjacent characters
+		// (punctuation, CJK, or neighboring lines) never bleed into the pill's padding.
+		clipPath.Send(sel("addClip"))
 		apple.TranslateCTM(cg, -union.X, -union.Y)
 		apple.WithoutAnimation(func() {
 			layer.Send(sel("renderInContext:"), cg)
@@ -165,14 +194,6 @@ func contextMenuTargetedPreview(config objc.ID) objc.ID {
 	snap.Send(selSetFrame, apple.Rect(0, 0, union.W, union.H))
 	snap.Send(sel("setBackgroundColor:"), clearColor)
 
-	path := objc.ID(apple.Class("UIBezierPath")).Send(sel("bezierPath"))
-	for _, r := range localRects {
-		sub := objc.ID(apple.Class("UIBezierPath")).Send(
-			sel("bezierPathWithRoundedRect:cornerRadius:"),
-			apple.Rect(r.X, r.Y, r.W, r.H), float64(4),
-		)
-		path.Send(sel("appendPath:"), sub)
-	}
 	params := objc.ID(apple.Class("UIPreviewParameters")).Send(selNew)
 	params.Send(sel("setVisiblePath:"), path)
 	params.Send(sel("setBackgroundColor:"), clearColor)
@@ -195,15 +216,62 @@ func contextMenuTargetedPreview(config objc.ID) objc.ID {
 	return preview.Send(sel("autorelease"))
 }
 
+// linkPreviewBackgroundColor resolves the opaque pill fill behind v's detached
+// link snapshot by walking v and its ancestors, falling back to the window
+// backdrop or UIKit's light/dark system background.
+func (v *view) linkPreviewBackgroundColor() driver.Color {
+	var bgs []driver.Color
+	for cur := v; cur != nil; cur = cur.up {
+		st := cur.animated.Apply(*cur.viewStyle())
+		bg := st.Background
+		if bg&0xff != 0 && st.Opacity < 1 {
+			bg = bg.Faded(st.Opacity)
+		}
+		bgs = append(bgs, bg)
+		if bg&0xff == 0xff {
+			break
+		}
+	}
+	var fallback driver.Color
+	if v.surface != nil && v.surface.windowBackdrop.color&0xff == 0xff {
+		fallback = v.surface.windowBackdrop.color
+	} else if tc := v.native.Send(sel("traitCollection")); tc != 0 && objc.Send[int](tc, sel("userInterfaceStyle")) == 2 {
+		fallback = driver.RGB(0x1C1C1E)
+	} else {
+		fallback = driver.RGB(0xFFFFFF)
+	}
+	return linkPreviewBackground(bgs, fallback)
+}
+
+// roundedPreview is v cut to its rounded corners, which UIKit would lift on a square of its background, or 0 when v has none.
+func (v *view) roundedPreview() objc.ID {
+	bounds := objc.Send[apple.CGRect](v.native, selBounds)
+	radius := min(float64(v.viewStyle().CornerRadius), bounds.Size.Width/2, bounds.Size.Height/2)
+	if radius <= 0 {
+		return 0
+	}
+	params := objc.ID(apple.Class("UIPreviewParameters")).Send(selNew)
+	params.Send(sel("setVisiblePath:"), objc.ID(apple.Class("UIBezierPath")).Send(sel("bezierPathWithRoundedRect:cornerRadius:"), bounds, radius))
+	preview := objc.ID(apple.Class("UITargetedPreview")).Send(selAlloc).Send(sel("initWithView:parameters:"), v.native, params)
+	params.Send(selRelease)
+	if preview == 0 {
+		return 0
+	}
+	return preview.Send(sel("autorelease"))
+}
+
 func contextMenuWillDisplay(_ objc.ID, _ objc.SEL, interaction, config, _ objc.ID) {
 	st, ok := contextMenuConfigs[config]
 	if !ok || st.view == nil || st.view.surface == nil {
 		return
 	}
 	v := st.view
-	if v.pressing.Swap(false) {
-		v.pressed(driver.EventPressUp)
-		v.pressAt = nil
+	// The menu takes the finger from the view it pressed, v or one in it.
+	for _, p := range v.surface.views {
+		if p != nil && p.pressing.Load() && objc.Send[bool](p.native, selIsDescendant, v.native) && p.pressing.Swap(false) {
+			p.pressed(driver.EventPressUp)
+			p.pressAt = nil
+		}
 	}
 	if sl := v.surface.selecting; sl != nil {
 		sl.hideMenu()

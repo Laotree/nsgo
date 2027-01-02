@@ -196,8 +196,14 @@ func gestureMethods() []objc.MethodDef {
 }
 
 // wheelShouldBegin refuses a scroll-only pan recognizer when the pointer lands
-// inside a descendant UIScrollView, which takes its own scrolls first.
+// inside a descendant UIScrollView, which takes its own scrolls first, and
+// refuses a UINavigationBar's long-press recognizer (such as UIKit's
+// accessibility HUD recognizer in accessibility text sizes) over custom header
+// views that handle their own touches (including in embedded NSGoView hosts).
 func wheelShouldBegin(self objc.ID, _ objc.SEL, r objc.ID) bool {
+	if headerBarLongPress(self, r) {
+		return false
+	}
 	v := views[self]
 	if v != nil && v.hand != nil && r == v.hand.pan {
 		return handShouldBegin(v, r)
@@ -531,8 +537,9 @@ func transformed(self, r objc.ID, kind driver.EventKind, value objc.SEL) {
 	if v == nil {
 		return
 	}
+	state := objc.Send[int](r, selState)
 	var phase driver.GesturePhase
-	switch objc.Send[int](r, selState) {
+	switch state {
 	case stateBegan:
 		phase = driver.GestureBegan
 	case stateChanged:
@@ -549,7 +556,7 @@ func transformed(self, r objc.ID, kind driver.EventKind, value objc.SEL) {
 	if kind == driver.EventPinch {
 		at := objc.Send[apple.CGPoint](r, selLocationInView, self)
 		touches := objc.Send[uint](r, sel("numberOfTouches"))
-		v.pinchAt = pinchLocation(touches, driver.Point{X: driver.Points(at.X), Y: driver.Points(at.Y)}, v.pinchAt)
+		v.pinchAt = pinchLocation(state, touches, driver.Point{X: driver.Points(at.X), Y: driver.Points(at.Y)}, v.pinchAt)
 		ev.Point = v.pinchAt
 	}
 	v.report(ev)

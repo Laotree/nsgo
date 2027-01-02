@@ -337,6 +337,8 @@ var (
 	pangoLayoutSetAutoDir              func(uintptr, bool)
 	pangoLayoutGetContext              func(uintptr) uintptr
 	pangoContextSetBaseDir             func(uintptr, int32)
+	pangoContextSetBaseGravity         func(uintptr, int32)
+	pangoContextSetGravityHint         func(uintptr, int32)
 	pangoContextSetRoundGlyphPositions func(uintptr, bool)
 	pangoLayoutSetText                 func(uintptr, *byte, int32)
 	pangoLayoutGetText                 func(uintptr) uintptr
@@ -388,9 +390,7 @@ var (
 	pangoAttrLineHeightNew             func(int32) uintptr
 	pangoAttrLineHeightAbsoluteNew     func(int32) uintptr
 	pangoAttrUnderlineNew              func(int32) uintptr
-	pangoAttrStrikethroughNew          func(int32) uintptr
 	pangoAttrRiseNew                   func(int32) uintptr
-	pangoAttrStrikethroughColorNew     func(uint16, uint16, uint16) uintptr
 	pangoAttrShapeNew                  func(*pangoRectangle, *pangoRectangle) uintptr
 	pangoAttrFontFeaturesNew           func(*byte) uintptr
 	pangoContextGetMetrics             func(context, desc, language uintptr) uintptr
@@ -788,6 +788,7 @@ func bind() {
 	bindValueDrop()
 	bindFileDrag()
 	bindPaste()
+	bindClipboard()
 	bindEditCommands()
 	bindSystem()
 	bindEditing()
@@ -839,6 +840,8 @@ func bindCanvasLibs() {
 	bindSyscall(&pangoLayoutSetAutoDir, pangoLib, "pango_layout_set_auto_dir")
 	bindSyscall(&pangoLayoutGetContext, pangoLib, "pango_layout_get_context")
 	bindSyscall(&pangoContextSetBaseDir, pangoLib, "pango_context_set_base_dir")
+	bindSyscall(&pangoContextSetBaseGravity, pangoLib, "pango_context_set_base_gravity")
+	bindSyscall(&pangoContextSetGravityHint, pangoLib, "pango_context_set_gravity_hint")
 	bindSyscall(&pangoContextSetRoundGlyphPositions, pangoLib, "pango_context_set_round_glyph_positions")
 	bindSyscall(&pangoLayoutSetText, pangoLib, "pango_layout_set_text")
 	bindSyscall(&pangoLayoutGetText, pangoLib, "pango_layout_get_text")
@@ -890,9 +893,7 @@ func bindCanvasLibs() {
 	purego.RegisterLibFunc(&pangoAttrForegroundAlphaNew, pangoLib, "pango_attr_foreground_alpha_new")
 	bindSyscall(&pangoAttrLetterSpacingNew, pangoLib, "pango_attr_letter_spacing_new")
 	bindSyscall(&pangoAttrUnderlineNew, pangoLib, "pango_attr_underline_new")
-	bindSyscall(&pangoAttrStrikethroughNew, pangoLib, "pango_attr_strikethrough_new")
 	bindSyscall(&pangoAttrRiseNew, pangoLib, "pango_attr_rise_new")
-	bindSyscall(&pangoAttrStrikethroughColorNew, pangoLib, "pango_attr_strikethrough_color_new")
 	purego.RegisterLibFunc(&pangoAttrShapeNew, pangoLib, "pango_attr_shape_new")
 	bindSyscall(&pangoAttrFontFeaturesNew, pangoLib, "pango_attr_font_features_new")
 	bindSyscall(&pangoContextGetMetrics, pangoLib, "pango_context_get_metrics")

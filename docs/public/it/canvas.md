@@ -48,9 +48,10 @@ d.Save().SetDither(true).SetShadow(core.RGBA(0x1e1b4b, 0.1), 0, 20, 60).
 | --- | --- | --- | --- |
 | Linux | Sì | Sì | Sì |
 | Piattaforme Apple | Sì | Lo fa già il sistema | Sì |
-| Windows | No | No | Sì |
-| Web | No | Dipende dal browser | Sì |
-| Android, HarmonyOS, miniprogrammi | No | No | No |
+| Windows | Sì | Sì | Sì |
+| Web | Sì | Traslucidi (quelli opachi dipendono dal browser) | Sì |
+| Android | Sì | Sì | No |
+| HarmonyOS, miniprogrammi | No | No | No |
 
 - I colori pieni restano esatti. Un colore traslucido che un gradiente o uno shader mantiene costante può alternarsi tra i suoi due livelli più vicini.
 - Sulle piattaforme Apple, un'ombra viene retinata solo con l'operazione di composizione predefinita, source-over.

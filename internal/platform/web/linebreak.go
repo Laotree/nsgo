@@ -95,10 +95,20 @@ func (p *preparedText) measureCharacters() {
 	}
 	m := p.hold()
 	p.s.measureCSS.set1("max-width", "none")
+	p.s.measureCSS.set1("max-height", "none")
+	if p.vertical {
+		p.s.measureCSS.set1("height", "max-content")
+	} else {
+		p.s.measureCSS.set1("height", "auto")
+	}
 	p.advances = make([]driver.Points, len(p.text))
 	r := p.s.doc.Call("createRange")
 	at := 0 // the byte offset of the node walked
 	tabbed := false
+	dim := "width"
+	if p.vertical {
+		dim = "height"
+	}
 	var walk func(n js.Value)
 	walk = func(n js.Value) {
 		switch n.Get("nodeType").Int() {
@@ -108,7 +118,7 @@ func (p *preparedText) measureCharacters() {
 			width := func(from, to int) driver.Points {
 				r.Call("setStart", n, from)
 				r.Call("setEnd", n, to)
-				return driver.Points(r.Call("getBoundingClientRect").Get("width").Float())
+				return driver.Points(r.Call("getBoundingClientRect").Get(dim).Float())
 			}
 			// Each box is rounded out to 1/64 of a point, so a run's
 			// characters add up to more than the run: share its width.
@@ -168,12 +178,14 @@ func (p *preparedText) measureCharacters() {
 		tab.Call("remove")
 		return
 	}
-	// A tab that would be very narrow goes on to the next stop: narrower than half a zero by CSS, than half a space in Chrome.
+	// A tab that would be very narrow goes on to the next stop: narrower than half a zero by CSS, than half an untracked space in Chrome (which is default tab-size: 8 divided by 16, even when tab-size is a length).
 	setStyle(tab, map[string]string{"width": "0.5ch"})
 	zero := driver.Points(tab.Call("getBoundingClientRect").Get("width").Float())
-	setStyle(tab, map[string]string{"width": "auto"})
+	setStyle(tab, map[string]string{"width": "auto", "tab-size": "8"})
+	defaultTab := driver.Points(tab.Call("getBoundingClientRect").Get("width").Float())
+	setStyle(tab, map[string]string{"tab-size": ""})
 	p.leastTab = 0
-	for _, least := range []driver.Points{zero, p.tab / 16} {
+	for _, least := range []driver.Points{zero, defaultTab / 16, p.tab / 16} {
 		setStyle(tab, map[string]string{"text-indent": fmt.Sprintf("%gpx", p.tab-least*0.95)})
 		if driver.Points(tab.Call("getBoundingClientRect").Get("width").Float()) > p.tab*1.5 {
 			p.leastTab = least
