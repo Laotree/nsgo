@@ -323,8 +323,8 @@ func compileCanvasText(t *testing.T) (java, classes string) {
 	classes = t.TempDir()
 	args := []string{"-encoding", "UTF-8", "-d", classes}
 	for _, src := range []string{
-		"Protocol", "FontFallback", "Text", "LineBoxes", "LineWrap", "CanvasNode", "CanvasSplit",
-		"CanvasPart", "CanvasShadows", "CanvasDamage", "CanvasImages",
+		"Protocol", "FontFallback", "Text", "VerticalText", "LineBoxes", "LineWrap", "CanvasNode", "CanvasSplit",
+		"CanvasPart", "CanvasShadows", "CanvasDither", "CanvasDamage", "CanvasImages",
 		"Accessibility", "RasterScale", "WidgetSymbol",
 	} {
 		args = append(args, filepath.Join("java", "dev", "oneo", "nsgo", src+".java"))

@@ -115,6 +115,13 @@ __attribute__((objc_runtime_visible))
 @property (nonatomic, copy, nullable) void (^onStopped)(NSString *_Nullable reason);
 /// Sees the URLs the app opens before the system: YES takes one.
 @property (nonatomic, copy, nullable) BOOL (^onOpenURL)(NSURL *url);
+/// Allows long audio players (audio.Player) to keep playing and run their
+/// callbacks while the app is in the background. Requires the host app's
+/// Info.plist to include "audio" in UIBackgroundModes and players to hold a
+/// background-capable AudioSession such as AudioSessionPlayback. Turning it
+/// off while the app is in the background pauses those players; stop and
+/// deallocation still stop them. Defaults to NO.
+@property (nonatomic) BOOL backgroundAudioPlaybackEnabled;
 #if !TARGET_OS_TV
 /// The status bar the app asks for, for the host's view controller to
 /// return from its own.
@@ -319,6 +326,7 @@ func buildAppleFramework(ctx context.Context, p *project, sys *appleOS, dir stri
 	if err != nil {
 		return err
 	}
+	embedNatives := map[string][]nativeLibrary{}
 	for _, sl := range selected {
 		sliceMinimum := frameworkMinimum(minimum, sl.catalyst)
 		sdk, err := output(ctx, "xcrun", "--sdk", sl.sdk, "--show-sdk-path")
@@ -348,11 +356,23 @@ func buildAppleFramework(ctx context.Context, p *project, sys *appleOS, dir stri
 				// they yield, as GODEBUG=asyncpreemptoff=1 has it.
 				tags, ldflags = []string{"ios", "nsgoembed"}, []string{"-X=runtime.godebugDefault=asyncpreemptoff=1"}
 			}
-			// The target refuses the frameworks its packages declare (addPackageNatives); Mac Catalyst is no target of nsgo-natives.yaml.
+			// Collect each slice's declared third-party frameworks for companion XCFramework assembly; Mac Catalyst is no target of nsgo-natives.yaml.
 			extra := buildExtra{flags: []string{"-buildmode=c-archive"}, tags: tags,
 				files: map[string]string{"nsgo_embed_export.go": export}, target: sl.nativeTarget}
 			if err := goBuildWith(ctx, p, lib, env, extra, ldflags...); err != nil {
 				return err
+			}
+			if sl.nativeTarget != "" {
+				for _, library := range p.nativeLibraries[sl.nativeTarget] {
+					for _, previous := range embedNatives[sl.nativeTarget] {
+						if strings.EqualFold(previous.Name, library.Name) && (previous.SHA256 != library.SHA256 || previous.Name != library.Name) {
+							return fmt.Errorf("native library %s conflicts between %s and %s", library.Name, previous.owner, library.owner)
+						}
+					}
+					if !slices.ContainsFunc(embedNatives[sl.nativeTarget], func(n nativeLibrary) bool { return n.owner == library.owner && n.Name == library.Name }) {
+						embedNatives[sl.nativeTarget] = append(embedNatives[sl.nativeTarget], library)
+					}
+				}
 			}
 			// cgo's header declares Go's types too; the host needs only ours.
 			os.Remove(strings.TrimSuffix(lib, ".a") + ".h")
@@ -428,6 +448,7 @@ func buildAppleFramework(ctx context.Context, p *project, sys *appleOS, dir stri
 			return err
 		}
 	}
+	p.nativeLibraries = embedNatives
 	return addAppleEmbeddedLibraries(ctx, p, sys, dir, tmp, minimum)
 }
 
@@ -722,6 +743,10 @@ func buildAndroidAAR(ctx context.Context, p *project, dir, goarch string) error 
 	if err != nil {
 		return err
 	}
+	natives, err := p.androidNativeLibraries(ctx, "android_"+goArchName(goarch), abi, ghostty)
+	if err != nil {
+		return err
+	}
 	rt, err := loadAndroidRuntime(ctx, p.Dir)
 	if err != nil {
 		return err
@@ -732,14 +757,14 @@ func buildAndroidAAR(ctx context.Context, p *project, dir, goarch string) error 
 		return err
 	}
 	defer f.Close()
-	if err := writeAndroidAAR(f, p, rt.jar, libraries, abi, app, ghostty); err != nil {
+	if err := writeAndroidAAR(f, p, rt.jar, libraries, abi, app, append([]apk.File{ghostty}, natives...)...); err != nil {
 		return err
 	}
 	return p.writeGradleAssetPacks(dir)
 }
 
-// writeAndroidAAR writes the AAR of buildAndroidAAR with runtimeJar as the Java runtime's classes, the app's executable app for abi and the Ghostty library, if any.
-func writeAndroidAAR(f io.Writer, p *project, runtimeJar []byte, libraries []string, abi string, app []byte, ghostty apk.File) error {
+// writeAndroidAAR writes the AAR of buildAndroidAAR with runtimeJar as the Java runtime's classes, the app's executable app for abi and any native shared libraries (libghostty-vt and third-party libraries from nsgo-natives.yaml).
+func writeAndroidAAR(f io.Writer, p *project, runtimeJar []byte, libraries []string, abi string, app []byte, nativeFiles ...apk.File) error {
 	widgets, err := p.androidLibraryWidgets(runtimeJar)
 	if err != nil {
 		return err
@@ -770,8 +795,11 @@ func writeAndroidAAR(f io.Writer, p *project, runtimeJar []byte, libraries []str
 			return err
 		}
 	}
-	if ghostty.Name != "" {
-		if err := add("jni/"+strings.TrimPrefix(ghostty.Name, "lib/"), ghostty.Data); err != nil {
+	for _, native := range nativeFiles {
+		if native.Name == "" {
+			continue
+		}
+		if err := add("jni/"+strings.TrimPrefix(native.Name, "lib/"), native.Data); err != nil {
 			return err
 		}
 	}

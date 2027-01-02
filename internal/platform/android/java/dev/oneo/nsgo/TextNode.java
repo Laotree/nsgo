@@ -32,6 +32,7 @@ class TextNode extends BoundedLayout {
     private static final PorterDuffXfermode TINT_MODE = new PorterDuffXfermode(PorterDuff.Mode.SRC_IN);
 
     private StaticLayout layout;
+    private VerticalText.Layout verticalLayout;
     /** Per-line draw layouts with hidden spans skipped, or null when the text has none. */
     private Text.DrawnLine[] drawnLines;
     private int x, y;
@@ -122,8 +123,13 @@ class TextNode extends BoundedLayout {
      * clipLines lines when that is more than 0, and drops the layout it replaces.
      */
     void setLayout(StaticLayout layout, int x, int y, int clipLines, Text.Shadow shadow) {
+        setLayout(layout, null, x, y, clipLines, shadow);
+    }
+
+    void setLayout(StaticLayout layout, VerticalText.Layout verticalLayout, int x, int y, int clipLines, Text.Shadow shadow) {
         boolean hadOverflow = overflows;
         this.layout = layout;
+        this.verticalLayout = verticalLayout;
         this.drawnLines = Text.drawLines(layout, clipLines);
         this.x = x;
         this.y = y;
@@ -132,7 +138,7 @@ class TextNode extends BoundedLayout {
         overflows = overflowsBox();
         if (overflows != hadOverflow) reportInk();
         this.backingDirty = true;
-        if (layout == null) releaseBacking();
+        if (layout == null && verticalLayout == null) releaseBacking();
         invalidate();
         if ((hadOverflow || overflows) && getParent() instanceof View) {
             ((View) getParent()).invalidate();
@@ -223,7 +229,9 @@ class TextNode extends BoundedLayout {
     boolean takesTouchAt(float tx, float ty) {
         int[] ranges = linkRanges;
         if (ranges == null) return true;
-        int idx = indexAt(layout, clipLines, tx - x, ty - y);
+        int idx = verticalLayout != null
+                ? verticalLayout.indexAt(tx - x, ty - y, Math.max(getWidth() - x, 0))
+                : indexAt(layout, clipLines, tx - x, ty - y);
         if (idx < 0) return false;
         for (int i = 0; i < ranges.length; i += 2) {
             if (idx >= ranges[i] && idx < ranges[i + 1]) return true;
@@ -254,6 +262,9 @@ class TextNode extends BoundedLayout {
     int pressedIndex() {
         float px = downX - x, py = downY - y;
         downX = Float.NaN;
+        if (verticalLayout != null) {
+            return verticalLayout.indexAt(px, py, Math.max(getWidth() - x, 0));
+        }
         return indexAt(layout, clipLines, px, py);
     }
 
@@ -324,7 +335,7 @@ class TextNode extends BoundedLayout {
 
     @Override
     protected void onDraw(Canvas canvas) {
-        if (layout == null) return;
+        if (layout == null && verticalLayout == null) return;
         if (rasterScale > 1f) {
             // The backing holds the view's box and the ink reaching past it: decorations and shadows.
             RectF bounds = ink();
@@ -362,6 +373,16 @@ class TextNode extends BoundedLayout {
     }
 
     private void drawContent(Canvas canvas, boolean linearText) {
+        if (verticalLayout != null) {
+            canvas.save();
+            canvas.translate(x, y);
+            if (getBackground() instanceof BackgroundClipText && ((BackgroundClipText) getBackground()).clipsToText()) {
+                drawClippedBackground(canvas);
+            }
+            verticalLayout.draw(canvas, Math.max(getWidth() - x, 0), Math.max(getHeight() - y, 0), tint, false);
+            canvas.restore();
+            return;
+        }
         TextPaint paint = layout.getPaint();
         int origFlags = paint.getFlags(), origColor = paint.getColor();
         boolean wasOpaque = Text.opaque;
@@ -446,6 +467,10 @@ class TextNode extends BoundedLayout {
 
     /** Draws the visible glyphs opaque black, the shape backgroundClip: text fills. */
     private void drawCoverage(Canvas canvas) {
+        if (verticalLayout != null) {
+            verticalLayout.draw(canvas, Math.max(getWidth() - x, 0), Math.max(getHeight() - y, 0), 0, true);
+            return;
+        }
         boolean prev = Text.coverage;
         Text.coverage = true;
         try {
@@ -492,6 +517,9 @@ class TextNode extends BoundedLayout {
 
     /** Reports whether the laid-out ink extends past this view's bounds. */
     private boolean overflowsBox() {
+        if (verticalLayout != null) {
+            return x < 0 || y < 0 || x + verticalLayout.width > getWidth() || y + verticalLayout.height > getHeight();
+        }
         if (layout == null) return false;
         if (shadow == null && !(layout.getText() instanceof Spanned)) {
             boolean clipped = clipLines > 0 && layout.getLineCount() > clipLines;
@@ -509,6 +537,11 @@ class TextNode extends BoundedLayout {
      */
     void inkBounds(RectF out) {
         float left = 0, top = 0, right = getWidth(), bottom = getHeight();
+        if (verticalLayout != null) {
+            out.set(Math.min(left, x), Math.min(top, y),
+                    Math.max(right, x + verticalLayout.width), Math.max(bottom, y + verticalLayout.height));
+            return;
+        }
         if (layout == null) {
             out.set(left, top, right, bottom);
             return;
@@ -552,9 +585,13 @@ class TextNode extends BoundedLayout {
                     if (clipped && layout.getLineTop(line) >= textH) break;
                     boolean through = clipped && layout.getLineBottom(line) > textH + 1;
                     int a = Math.max(start, lineStart), b = Math.min(end, lineEnd);
-                    if (layout.getEllipsisCount(line) > 0) b = Math.min(b, lineStart + layout.getEllipsisStart(line));
-                    if (a >= b) continue;
-                    if (through) continue;
+                    int count = layout.getEllipsisCount(line);
+                    if (count > 0) {
+                        int first = lineStart + layout.getEllipsisStart(line), resume = first + count;
+                        if (a >= first) a = Math.max(a, resume);
+                        if (b <= resume) b = Math.min(b, first);
+                    }
+                    if (a >= b || through) continue;
                     float x1 = layout.getPrimaryHorizontal(a);
                     float x2 = b < lineEnd ? layout.getPrimaryHorizontal(b) : layout.getLineRight(line);
                     if (layout.getParagraphDirection(line) < 0 && b >= lineEnd) x2 = layout.getLineLeft(line);
@@ -677,24 +714,33 @@ class TextNode extends BoundedLayout {
                 if (cut && layout.getLineTop(line) >= shownHeight) break;
                 boolean through = cut && layout.getLineBottom(line) > shownHeight + 1;
                 int a = Math.max(start, lineStart), b = Math.min(end, lineEnd);
-                if (layout.getEllipsisCount(line) > 0) b = Math.min(b, lineStart + layout.getEllipsisStart(line));
-                if (a >= b) continue;
-                float x1 = layout.getPrimaryHorizontal(a);
-                float x2 = b < lineEnd ? layout.getPrimaryHorizontal(b) : layout.getLineRight(line);
-                if (layout.getParagraphDirection(line) < 0 && b >= lineEnd) x2 = layout.getLineLeft(line);
-                float baseline = layout.getLineBaseline(line) - d.shift;
                 if (through) {
                     canvas.save();
                     clipShown(canvas, shownHeight);
                 }
-                if (d.underline) {
-                    float under = d.autoUnder ? underlineBelow(spanned, a, b, d) : d.under;
-                    drawLine(canvas, d, Math.min(x1, x2), Math.max(x1, x2), baseline + under);
+                int count = layout.getEllipsisCount(line);
+                if (count > 0) {
+                    int first = lineStart + layout.getEllipsisStart(line);
+                    drawDecorationRange(canvas, spanned, d, line, a, Math.min(b, first));
+                    a = Math.max(a, first + count);
                 }
-                if (d.strike) drawLine(canvas, d, Math.min(x1, x2), Math.max(x1, x2), baseline + d.through);
+                drawDecorationRange(canvas, spanned, d, line, a, b);
                 if (through) canvas.restore();
             }
         }
+    }
+
+    private void drawDecorationRange(Canvas canvas, Spanned spanned, Text.Decoration d, int line, int a, int b) {
+        if (a >= b) return;
+        float x1 = layout.getPrimaryHorizontal(a);
+        float x2 = b < layout.getLineEnd(line) ? layout.getPrimaryHorizontal(b)
+                : layout.getParagraphDirection(line) < 0 ? layout.getLineLeft(line) : layout.getLineRight(line);
+        float baseline = layout.getLineBaseline(line) - d.shift;
+        if (d.underline) {
+            float under = d.autoUnder ? underlineBelow(spanned, a, b, d) : d.under;
+            drawLine(canvas, d, Math.min(x1, x2), Math.max(x1, x2), baseline + under);
+        }
+        if (d.strike) drawLine(canvas, d, Math.min(x1, x2), Math.max(x1, x2), baseline + d.through);
     }
 
     /** The paint {@link #underlineBelow} measures with, apart from the layout's, which it leaves alone (made on first use). */

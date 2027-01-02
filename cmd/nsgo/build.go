@@ -906,7 +906,7 @@ func goBuildCommand(ctx context.Context, p *project, out string, env []string, e
 	// Only a release links the smaller encoding/json: other builds, nsgo run's, nsgo dev's and target tests', keep Go's default and share the build cache of the go command and nsgo test.
 	needsSmallJSON := p.Release && !strings.Contains(curExp, "jsonv2")
 	needsLicenses := p.packageLicenses && !p.testBinary
-	needsNatives := nativeTarget(extra.target) != ""
+	needsNatives := len(nativeTargets(extra.target)) > 0 || isExcludedNativeTarget(extra.target)
 	// The builds that may embed libghostty-vt beside the desktop targets': the browser's and the host of nsgo dev -android-host.
 	embedsGhostty := slices.Contains(env, "GOOS=js") && !slices.Contains(tags, "nsgominiprogram") && !slices.Contains(tags, "nsgoharmony") || slices.Contains(tags, "nsgoandroidhost")
 
@@ -983,7 +983,7 @@ func goBuildCommand(ctx context.Context, p *project, out string, env []string, e
 		if !feats.imageDecode {
 			tags = append(tags, "nsgo_noimagedecode")
 		}
-		if !feats.imageFrames {
+		if !feats.linksImageFrames(env) {
 			tags = append(tags, "nsgo_noimageframes")
 		}
 		if !feats.downloads {
@@ -1111,7 +1111,7 @@ func (p *project) buildOverlayWith(ctx context.Context, target string, env, tags
 	if !p.packageLicenses || p.testBinary {
 		p.nativeLibraries = map[string][]nativeLibrary{}
 		p.nativeLinuxDeps = map[string][]nativeLinuxDeps{}
-		if nativeTarget(target) != "" {
+		if len(nativeTargets(target)) > 0 || isExcludedNativeTarget(target) {
 			if prelisted != nil {
 				_, err := p.applyLicensePackages(target, prelisted, map[string]*licenseSource{})
 				return overlay, nil, err
@@ -1197,6 +1197,11 @@ type coreFeatureUsage struct {
 	downloads       bool
 	// userAuth is no build tag: the Linux packages of an app that uses it install its polkit policy.
 	userAuth bool
+}
+
+// linksImageFrames reports whether a build with env decodes animations in Go: for core.DecodeImageFrames and, except on the web, where the browser does, for animated cursors.
+func (u coreFeatureUsage) linksImageFrames(env []string) bool {
+	return u.imageFrames || u.customCursor && !slices.Contains(env, "GOOS=js")
 }
 
 // listedPackagesCoreFeatures scans non-standard NSGo-importing packages in pkgs
@@ -1303,9 +1308,6 @@ func listedPackagesCoreFeatures(pkgs []licensePackage, overlayFiles map[string]s
 	}
 	imageFramesNeedles := [][]byte{
 		[]byte("DecodeImageFrames"),
-		// An animated cursor decodes its frames the same way.
-		[]byte("CursorImage"),
-		[]byte("CustomCursor"),
 	}
 	downloadNeedles := [][]byte{
 		[]byte(".Download"),
@@ -1931,7 +1933,7 @@ func buildHarmony(ctx context.Context, p *project, dir string) error {
 		return err
 	}
 	if err := goBuildWith(ctx, p, filepath.Join(dir, "app.wasm"),
-		[]string{"GOOS=js", "GOARCH=wasm"}, buildExtra{tags: []string{"nsgoharmony"}}); err != nil {
+		[]string{"GOOS=js", "GOARCH=wasm"}, buildExtra{tags: []string{"nsgoharmony"}, target: "harmonyos"}); err != nil {
 		return err
 	}
 	goroot, err := output(ctx, "go", "env", "GOROOT")
@@ -1995,11 +1997,21 @@ func buildHarmonyHAP(ctx context.Context, p *project, dir, site string, code int
 	if mode == "" {
 		mode = "auto"
 	}
+	launch, err := p.harmonyLaunchScreen()
+	if err != nil {
+		return "", err
+	}
+	nativeFiles, err := p.harmonyNativeLibraries(ctx)
+	if err != nil {
+		return "", err
+	}
 	opts := harmony.Options{
-		Permissions: p.Harmonyos.Permissions,
-		MinSDK:      p.Harmonyos.MinSDK,
-		Orientation: p.Harmonyos.Orientation,
-		FileTypes:   p.harmonyFileTypes(),
+		Permissions:     p.Harmonyos.Permissions,
+		MinSDK:          p.Harmonyos.MinSDK,
+		Orientation:     p.Harmonyos.Orientation,
+		FileTypes:       p.harmonyFileTypes(),
+		LaunchScreen:    launch,
+		NativeLibraries: nativeFiles,
 	}
 	exact := func(output string) (string, error) {
 		hostDir, err := harmony.CompileHost(ctx, p.ID, opts)
@@ -2149,7 +2161,7 @@ func buildWeb(ctx context.Context, p *project, dir string, dev bool) error {
 		lazySpecs = append(lazySpecs, woffLazyChunkSpec())
 	}
 	wantSplit := shouldSplitWeb(p, lazySpecs)
-	var extra buildExtra
+	extra := buildExtra{target: "web"}
 	if noWOFF {
 		extra.tags = []string{"nsgo_nowoff"}
 	} else if lazyWOFF {

@@ -101,7 +101,7 @@ func (w *window) customHCURSOR(cc *driver.CustomCursor) uintptr {
 			density = d
 		}
 	}
-	key := fmt.Sprintf("%s|%dx|d:%g|hot:%g,%g", src.Key(), images, density, cc.Hotspot.X, cc.Hotspot.Y)
+	key := fmt.Sprintf("%s|%dx|d:%g|s:%g|hot:%g,%g", src.Key(), images, density, scale, cc.Hotspot.X, cc.Hotspot.Y)
 	cache := w.cursorCache()
 	cursor, ok := cache.Get(key)
 	if !ok {
@@ -114,7 +114,7 @@ func (w *window) customHCURSOR(cc *driver.CustomCursor) uintptr {
 						if w.destroying {
 							return
 						}
-						cache.Put(key, makeWindowsCursor(img, frames, hotspot, density))
+						cache.Put(key, makeWindowsCursor(img, frames, hotspot, density, scale))
 						w.refreshCursor()
 					})
 				}()
@@ -122,7 +122,7 @@ func (w *window) customHCURSOR(cc *driver.CustomCursor) uintptr {
 			return 0
 		}
 		img, frames := loadWindowsCursor(src, scale)
-		cursor = makeWindowsCursor(img, frames, hotspot, density)
+		cursor = makeWindowsCursor(img, frames, hotspot, density, scale)
 		cache.Put(key, cursor)
 	}
 	h, _ := cache.Show(cursor, w.playsCursors())
@@ -173,19 +173,19 @@ func decodeWindowsCursorData(data []byte, scale float32) *imagedecode.Image {
 	return img
 }
 
-func makeWindowsCursor(img *imagedecode.Image, frames *customcursor.Frames, hotspot driver.Point, density float32) *customcursor.Cursor[uintptr] {
+func makeWindowsCursor(img *imagedecode.Image, frames *customcursor.Frames, hotspot driver.Point, density, scale float32) *customcursor.Cursor[uintptr] {
 	if frames == nil {
-		return customcursor.Still(createWindowsCursor(img, hotspot, density))
+		return customcursor.Still(createWindowsCursor(img, hotspot, density, scale))
 	}
 	return customcursor.Animated(frames, func(pix []byte) uintptr {
 		frame := &image.RGBA{Pix: pix, Stride: frames.Width * 4, Rect: image.Rect(0, 0, frames.Width, frames.Height)}
-		return createWindowsCursor(imagedecode.FromPixels(frame, imagedecode.BGRA), hotspot, density)
+		return createWindowsCursor(imagedecode.FromPixels(frame, imagedecode.BGRA), hotspot, density, scale)
 	})
 }
 
 // createWindowsCursor builds a 32-bit BGRA DIB + 1bpp mask HCURSOR via
 // CreateDIBSection and CreateIconIndirect with Icon=0 and clamped hotspot.
-func createWindowsCursor(img *imagedecode.Image, hotspot driver.Point, density float32) uintptr {
+func createWindowsCursor(img *imagedecode.Image, hotspot driver.Point, density, scale float32) uintptr {
 	if img == nil || len(img.Frames) == 0 || img.Width <= 0 || img.Height <= 0 {
 		return 0
 	}
@@ -193,6 +193,17 @@ func createWindowsCursor(img *imagedecode.Image, hotspot driver.Point, density f
 	srcPix := img.Frames[0].Pix
 	if len(srcPix) < w*h*4 {
 		return 0
+	}
+	if img.Format == imagedecode.SVG {
+		if img.Size.Width > 0 {
+			if eff := float32(w) / float32(img.Size.Width); eff > 0 {
+				density = eff
+			}
+		} else if scale > 0 {
+			density = scale
+		}
+	} else {
+		srcPix, w, h, density = customcursor.ScalePixels(srcPix, w, h, density, scale)
 	}
 	bi := bitmapInfo{
 		Width:    int32(w),

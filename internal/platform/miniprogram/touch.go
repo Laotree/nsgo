@@ -153,6 +153,18 @@ func (m *mounter) touch(id driver.NodeID, seq int, phase driver.GesturePhase, ch
 			}
 			target := m.hitTarget(v, f.page, len(changed) > 1)
 			m.pressOutside(target, f.page)
+			if m.emitOps {
+				if len(all) <= 1 && len(changed) == 1 && len(t.pointers) == 0 && m.focused != nil && m.focused.kind == driver.KindInput {
+					m.tapDismissActive = true
+					m.tapDismissFinger = f.id
+					m.tapDismissTarget = target
+					m.tapDismissStart = f.page
+					m.tapDismissMoved = false
+					m.tapDismissLonged = false
+				} else {
+					m.tapDismissActive = false
+				}
+			}
 			if target == nil {
 				continue
 			}
@@ -171,6 +183,11 @@ func (m *mounter) touch(id driver.NodeID, seq int, phase driver.GesturePhase, ch
 				m.startTwoFinger()
 			}
 		case driver.GestureChanged:
+			if m.emitOps && m.tapDismissActive && f.id == m.tapDismissFinger && !m.tapDismissMoved {
+				if math.Hypot(float64(f.page.X-m.tapDismissStart.X), float64(f.page.Y-m.tapDismissStart.Y)) > pressSlop {
+					m.tapDismissMoved = true
+				}
+			}
 			if p := t.pointer(f.id); p != nil {
 				p.at = f.page
 				p.samples = append(p.samples, sample{now, float64(f.page.X), float64(f.page.Y)})
@@ -179,6 +196,14 @@ func (m *mounter) touch(id driver.NodeID, seq int, phase driver.GesturePhase, ch
 				}
 			}
 		default:
+			if m.emitOps && m.tapDismissActive && f.id == m.tapDismissFinger {
+				target := m.tapDismissTarget
+				fire := phase == driver.GestureEnded && !m.tapDismissMoved && !m.tapDismissLonged
+				m.tapDismissActive, m.tapDismissTarget = false, nil
+				if fire && m.shouldDismissKeyboardOnTap(target) {
+					m.dismissKeyboard()
+				}
+			}
 			if p := t.pointer(f.id); p != nil {
 				p.at, p.ending = f.page, true
 				p.samples = append(p.samples, sample{now, float64(f.page.X), float64(f.page.Y)})
@@ -316,7 +341,7 @@ func (m *mounter) captureTouches(e *driver.Event, changedID map[int]bool) {
 }
 
 func (m *mounter) shownFrame(v *view) driver.Bounds {
-	f := v.frame
+	f := v.displayFrame()
 	f.Origin.X += v.shift.X
 	f.Origin.Y += v.shift.Y
 	return f
@@ -397,7 +422,7 @@ func (m *mounter) pointerMatrix(v *view) driver.Matrix3D {
 			at.X -= p.offset.X
 			at.Y -= p.offset.Y
 		}
-		mat = driver.ChildPerspective(m.shownStyle(p).ChildPerspective, p.frame.Size, at).Mul(mat)
+		mat = driver.ChildPerspective(m.shownStyle(p).ChildPerspective, p.displayFrame().Size, at).Mul(mat)
 	}
 	return mat
 }
@@ -474,7 +499,7 @@ func (m *mounter) hasTransformedDescendantAt(v *view, now time.Duration) bool {
 		if st.Hidden {
 			continue
 		}
-		if _, kf := m.keyframeMatrix(c, c.frame.Size, now); kf || st.Transform != (driver.Transform{}) || c.shift != (driver.Point{}) {
+		if _, kf := m.keyframeMatrix(c, c.displayFrame().Size, now); kf || st.Transform != (driver.Transform{}) || c.shift != (driver.Point{}) {
 			return true
 		}
 		if !st.Clip && c.kind != driver.KindScroll && m.hasTransformedDescendantAt(c, now) {

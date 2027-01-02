@@ -99,7 +99,7 @@ func (w *window) customGdkCursor(cc *driver.CustomCursor, named driver.Cursor) (
 		}
 	}
 	fb := cc.EffectiveFallback(named)
-	key := fmt.Sprintf("%s|%dx|d:%g|hot:%g,%g|fb:%d", src.Key(), images, density, cc.Hotspot.X, cc.Hotspot.Y, fb)
+	key := fmt.Sprintf("%s|%dx|d:%g|s:%g|hot:%g,%g|fb:%d", src.Key(), images, density, scale, cc.Hotspot.X, cc.Hotspot.Y, fb)
 	cache := w.cursorCache()
 	cursor, ok := cache.Get(key)
 	if !ok {
@@ -112,7 +112,7 @@ func (w *window) customGdkCursor(cc *driver.CustomCursor, named driver.Cursor) (
 						if w.closing.Load() || w.surface == 0 {
 							return
 						}
-						cache.Put(key, makeGdkCursor(img, frames, hotspot, density, fb))
+						cache.Put(key, makeGdkCursor(img, frames, hotspot, density, scale, fb))
 						// Invalidate surface cursor tracking so the newly loaded cursor applies.
 						w.surfaceCursorSet = false
 						w.updatePointerCursor()
@@ -122,7 +122,7 @@ func (w *window) customGdkCursor(cc *driver.CustomCursor, named driver.Cursor) (
 			return 0, ""
 		}
 		img, frames := loadLinuxCursor(src, scale)
-		cursor = makeGdkCursor(img, frames, hotspot, density, fb)
+		cursor = makeGdkCursor(img, frames, hotspot, density, scale, fb)
 		cache.Put(key, cursor)
 	}
 	shown, began := cache.Show(cursor, w.playsCursors())
@@ -177,13 +177,13 @@ func decodeLinuxCursorData(data []byte, scale float32) *imagedecode.Image {
 	return img
 }
 
-func makeGdkCursor(img *imagedecode.Image, frames *customcursor.Frames, hotspot driver.Point, density float32, fallback driver.Cursor) *customcursor.Cursor[uintptr] {
+func makeGdkCursor(img *imagedecode.Image, frames *customcursor.Frames, hotspot driver.Point, density, scale float32, fallback driver.Cursor) *customcursor.Cursor[uintptr] {
 	if frames == nil {
-		return customcursor.Still(createGdkCursor(img, hotspot, density, fallback))
+		return customcursor.Still(createGdkCursor(img, hotspot, density, scale, fallback))
 	}
 	return customcursor.Animated(frames, func(pix []byte) uintptr {
 		frame := &image.RGBA{Pix: pix, Stride: frames.Width * 4, Rect: image.Rect(0, 0, frames.Width, frames.Height)}
-		return createGdkCursor(imagedecode.FromPixels(frame, imagedecode.BGRA), hotspot, density, fallback)
+		return createGdkCursor(imagedecode.FromPixels(frame, imagedecode.BGRA), hotspot, density, scale, fallback)
 	})
 }
 
@@ -193,7 +193,7 @@ var cursorDisplayServer = displayServer
 // createGdkCursor builds a GdkCursor with a clamped hotspot from img, of
 // density pixels a point, which on Wayland too shows at its size in points
 // (scaledGdkCursor).
-func createGdkCursor(img *imagedecode.Image, hotspot driver.Point, density float32, fallback driver.Cursor) uintptr {
+func createGdkCursor(img *imagedecode.Image, hotspot driver.Point, density, scale float32, fallback driver.Cursor) uintptr {
 	if img == nil || len(img.Frames) == 0 || img.Width <= 0 || img.Height <= 0 {
 		return 0
 	}
@@ -217,11 +217,25 @@ func createGdkCursor(img *imagedecode.Image, hotspot driver.Point, density float
 			return scaledGdkCursor(img, hotspot, density, fb)
 		}
 	}
-	tex := memoryTexture(pix, img.Width, img.Height)
+	w, h := img.Width, img.Height
+	if cursorDisplayServer() != "wayland" {
+		if img.Format == imagedecode.SVG {
+			if img.Size.Width > 0 {
+				if eff := float32(w) / float32(img.Size.Width); eff > 0 {
+					density = eff
+				}
+			} else if scale > 0 {
+				density = scale
+			}
+		} else {
+			pix, w, h, density = customcursor.ScalePixels(pix, w, h, density, scale)
+		}
+	}
+	tex := memoryTexture(pix, w, h)
 	if tex == 0 {
 		return 0
 	}
 	defer gObjectUnref(tex)
-	hx, hy := driver.ClampHotspotPixels(hotspot, img.Width, img.Height, density)
+	hx, hy := driver.ClampHotspotPixels(hotspot, w, h, density)
 	return gdkCursorNewFromTexture(tex, int32(hx), int32(hy), fb)
 }

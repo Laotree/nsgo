@@ -167,7 +167,9 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
 
         @Override
         public void blurred(Node n, boolean report) {
+            n.nativeFocusRequest = 0;
             if (n.embedded != null) n.embedded.blur();
+            if (n.goFocuser) sendNativeFocusBlur(n);
             if (report) report(n, Protocol.EVENT_BLUR);
         }
 
@@ -184,6 +186,7 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
     private boolean followsNativeFocus;
     private final ViewTreeObserver.OnGlobalFocusChangeListener nativeFocusMoves = this::nativeFocusMoved;
     private int tabDirection;
+    private int nativeFocusRequest;
     /**
      * The first view, which the engine serves, for an overlay's view: null for the first view itself. The first view receives every message and hands an overlay's batches and images on to its view, whose events name its surface.
      */
@@ -589,6 +592,10 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
     private final Runnable animatorDeadline = this::onAnimatorDeadline;
     private boolean animatorDeadlineOn;
     private long animatorDeadlineAt;
+    /** Steps capped-only animations on a paced timer so Choreographer stays parked between steps. */
+    private final Runnable animatorPaced = this::onAnimatorPaced;
+    private boolean animatorPacedOn;
+    private long animatorPacedAt;
     private boolean batchWasSuppressed, batchPreStepped;
     private boolean measuring;
     private long perfWork;
@@ -2054,6 +2061,7 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
         // Overlays are the system's windows, not the activity's: nothing else removes them as the process ends, and they would stay above every app, frozen, with the service's notification.
         if (overlays != null) overlays.closeAll();
         stopTicking();
+        stopAnimatorPaced();
         stopAnimatorDeadline();
         closeSharedBackdrops();
         releaseAllBackdrops();
@@ -2090,6 +2098,7 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
 
     private void destroyNodes() {
         stopTicking();
+        stopAnimatorPaced();
         stopAnimatorDeadline();
         closeSharedBackdrops();
         releaseAllBackdrops();
@@ -2134,8 +2143,8 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
                 n.gpu.destroy();
                 n.gpu = null;
             }
+            nativeGone(n);
             if (n.embedded != null) {
-                nativeGone(n);
                 n.embedded.destroy();
                 n.embedded = null;
             }
@@ -2331,6 +2340,23 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
                 int from = message.readInt(), request = message.readInt(), proposal = message.readUnsignedByte();
                 NsgoView view = from == surface ? this : overlays == null ? null : overlays.view(from);
                 if (view != null) view.viewDrag.onReply(request, proposal);
+                break;
+            }
+
+            case Protocol.EXT_NATIVE_FOCUS: {
+                int from = message.readInt(), nodeId = message.readInt(), op = message.readUnsignedByte();
+                int request = op == Protocol.NATIVE_FOCUS_REPLY ? message.readInt() : 0;
+                boolean moved = op == Protocol.NATIVE_FOCUS_REPLY && Protocol.flag(message.readUnsignedByte(), 0);
+                ui.post(() -> {
+                    NsgoView view = from == surface ? this : overlays == null ? null : overlays.view(from);
+                    if (view == null) return;
+                    if (op == Protocol.NATIVE_FOCUS_REPLY) {
+                        view.applyNativeFocusReply(nodeId, request, moved);
+                    } else if (op == Protocol.NATIVE_FOCUS_NEXT || op == Protocol.NATIVE_FOCUS_PREVIOUS) {
+                        Node n = view.nodes.get(nodeId);
+                        if (n != null) view.focusBeside(n, op == Protocol.NATIVE_FOCUS_PREVIOUS);
+                    }
+                });
                 break;
             }
 
@@ -5523,12 +5549,7 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
         }
         applyAnimated();
         setKeepScreenOn((primary != null || attached) && !displayHolds.isEmpty());
-        if (animatorWantsFrames()) {
-            startTicking();
-        } else if (ticking && !frameWanted && moving.isEmpty() && ghosts.isEmpty() && !measuring) {
-            stopTicking();
-        }
-        syncAnimatorDeadline();
+        updateClock();
         magnifier.prune();
         // The selection keeps to its texts, and goes with its area.
         if (selection != null) post(this::refreshSelection);
@@ -5831,7 +5852,7 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
                 int x = px(in.readFloat()), y = px(in.readFloat());
                 TextNode tn = (TextNode) n.view;
                 tn.linkRanges = layout != null ? layout.linkRanges : null;
-                tn.setLayout(layout != null ? layout.value : null, x, y,
+                tn.setLayout(layout != null ? layout.value : null, layout != null ? layout.vertical : null, x, y,
                         layout != null ? layout.clip : 0, layout != null ? layout.shadow : null);
                 describe(n);
                 break;
@@ -5937,8 +5958,9 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
                     // The batch may go on to focus another field, as a page turned to one of its own does, so the keyboard goes only once it is in.
                     if (!requestFocus()) n.field.clearFocus();
                     blurredInput = true;
-                } else if (n != null && n.view.isFocused()) {
-                    requestFocus();
+                } else if (n != null && (n.view.isFocused() || (n.embedded != null || n.goFocuser) && n.view.hasFocus())) {
+                    if (!requestFocus()) n.view.clearFocus();
+                    if (n.embedded != null) blurredInput = true;
                 }
                 break;
             case Protocol.ITEM_IMAGE: {
@@ -6932,6 +6954,15 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
         return lastFrameSent == 0 || vsync - lastFrameSent >= requestedFramePeriod - allowance;
     }
 
+    private double displayRefreshRate() {
+        Display display = getDisplay();
+        if (display != null) {
+            float hz = display.getRefreshRate();
+            if (hz > 0 && !Float.isNaN(hz) && !Float.isInfinite(hz)) return hz;
+        }
+        return 60.0;
+    }
+
     private boolean nodeVisible(int id) {
         if (!windowShows || !isVisibleInWindow()) return false;
         Node n = nodes.get(id);
@@ -6964,8 +6995,19 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
         ui.removeCallbacks(animatorDeadline);
     }
 
+    private void stopAnimatorPaced() {
+        if (!animatorPacedOn) return;
+        animatorPacedOn = false;
+        animatorPacedAt = 0;
+        ui.removeCallbacks(animatorPaced);
+    }
+
+    private boolean wantsDisplayClock() {
+        return frameWanted || !moving.isEmpty() || !ghosts.isEmpty() || measuring;
+    }
+
     private void syncAnimatorDeadline() {
-        if (ticking || !animator.running() || animatorWantsFrames()) {
+        if (ticking || animatorPacedOn || !animator.running() || animatorWantsFrames()) {
             stopAnimatorDeadline();
             return;
         }
@@ -6992,26 +7034,79 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
             animator.step(System.nanoTime());
             applyAnimated();
         }
-        if (animatorWantsFrames()) {
+        updateClock();
+    }
+
+    private void onAnimatorPaced() {
+        animatorPacedOn = false;
+        animatorPacedAt = 0;
+        if (wantsDisplayClock()) {
             startTicking();
+            return;
         }
-        syncAnimatorDeadline();
+        if (isAttachedToWindow() && getWindowVisibility() != View.VISIBLE) {
+            syncAnimatorDeadline();
+            return;
+        }
+        if (animator.running()) {
+            animator.step(System.nanoTime());
+            applyAnimated();
+        }
+        updateClock();
+    }
+
+    private void updateClock() {
+        if (wantsDisplayClock()) {
+            startTicking();
+            return;
+        }
+        if (!animatorWantsFrames()) {
+            stopTicking();
+            stopAnimatorPaced();
+            syncAnimatorDeadline();
+            return;
+        }
+        if (isAttachedToWindow() && getWindowVisibility() != View.VISIBLE) {
+            stopTicking();
+            stopAnimatorPaced();
+            syncAnimatorDeadline();
+            return;
+        }
+        double rate = animator.frameRate();
+        if (!(rate > 0) || Double.isInfinite(rate) || rate >= displayRefreshRate()) {
+            startTicking();
+            return;
+        }
+        stopTicking();
+        stopAnimatorDeadline();
+        long now = System.nanoTime();
+        long rem = animator.nextStep(now);
+        if (rem < 0) {
+            startTicking();
+            return;
+        }
+        long maxDelay = 24L * 3600L * 1_000_000_000L;
+        if (rem > maxDelay) rem = maxDelay;
+        long at = now + rem;
+        if (animatorPacedOn && at >= animatorPacedAt && at - animatorPacedAt < 2_000_000L) {
+            return;
+        }
+        stopAnimatorPaced();
+        long delayMs = rem <= 0 ? 0L : Math.max((rem + 999_999L) / 1_000_000L, 1L);
+        animatorPacedOn = true;
+        animatorPacedAt = at;
+        ui.postDelayed(animatorPaced, delayMs);
     }
 
     private void visibilityChanged() {
         boolean wasSuppressed = animator.running() && !animatorWantsFrames();
         animator.invalidateVisibility();
-        if (animatorWantsFrames()) {
-            if (wasSuppressed) {
-                animator.step(System.nanoTime());
-                animator.markBoundDirty();
-                applyAnimated();
-            }
-            startTicking();
-        } else if (ticking && !frameWanted && moving.isEmpty() && ghosts.isEmpty() && !measuring) {
-            stopTicking();
+        if (animatorWantsFrames() && wasSuppressed) {
+            animator.step(System.nanoTime());
+            animator.markBoundDirty();
+            applyAnimated();
         }
-        syncAnimatorDeadline();
+        updateClock();
     }
 
     private void startTicking() {
@@ -7019,9 +7114,11 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
         // A window out of sight shows no frame: its animations take no frames until it shows again (onWindowVisibilityChanged), those that end on their own ending at their deadline, and a frame the app waits for goes to a window of the app that shows, as the engine, which does not know which of Android's surfaces show, takes it from any of them.
         if (isAttachedToWindow() && getWindowVisibility() != View.VISIBLE) {
             if (frameWanted) handFrame();
+            stopAnimatorPaced();
             syncAnimatorDeadline();
             return;
         }
+        stopAnimatorPaced();
         stopAnimatorDeadline();
         ticking = true;
         Choreographer.getInstance().postFrameCallback(tick);
@@ -7127,13 +7224,8 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
         more |= !ghosts.isEmpty();
         if (measuring && isAttachedToWindow() && getWindowVisibility() == View.VISIBLE) {
             sampleFrame(now, begin, changed);
-            more = true;
         }
-        if (more || frameWanted) {
-            startTicking();
-        } else {
-            syncAnimatorDeadline();
-        }
+        updateClock();
     }
 
     /** Whether Go ends inserts, deletes and matches with the transition they animate on. */
@@ -7574,10 +7666,6 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
             }
             if (n.embedded != null) {
                 n.children.addView(n.embedded.view, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
-                if (n.embedded.focuses() && !followsNativeFocus) {
-                    followsNativeFocus = true;
-                    if (isAttachedToWindow()) getViewTreeObserver().addOnGlobalFocusChangeListener(nativeFocusMoves);
-                }
             }
         }
         for (int i = 0, count = in.readInt(); i < count; i++) {
@@ -7585,7 +7673,13 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
             Object value = Embedded.parse(Protocol.readString(in));
             if (n.embedded != null) n.embedded.setProp(name, value);
         }
-        if (Protocol.flag(in.readUnsignedByte(), 0)) {
+        int nativeFlags = in.readUnsignedByte();
+        n.goFocuser = Protocol.flag(nativeFlags, 1);
+        if (focusesNative(n) && !followsNativeFocus) {
+            followsNativeFocus = true;
+            if (isAttachedToWindow()) getViewTreeObserver().addOnGlobalFocusChangeListener(nativeFocusMoves);
+        }
+        if (Protocol.flag(nativeFlags, 0)) {
             // Animated props, driven as a canvas's arguments are.
             int count = in.readInt();
             n.bound = new Embedded.Bound(count);
@@ -8271,12 +8365,17 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
         return false;
     }
 
+    /** Whether n's component takes keyboard focus through Java (NsgoFocusable / NsgoComponent) or Go (NativeFocuser). */
+    private static boolean focusesNative(Node n) {
+        return n != null && (n.goFocuser || n.embedded != null && n.embedded.focuses());
+    }
+
     /** The focusing native element whose view is or holds view, or null for one in another element's view. */
     private Node nativeHolder(View view) {
         for (View v = view; v != null; ) {
             Node n = byView.get(v);
             if (n != null) {
-                return nodes.get(n.id) == n && n.embedded != null && n.embedded.focuses() ? n : null;
+                return nodes.get(n.id) == n && focusesNative(n) ? n : null;
             }
             ViewParent parent = v.getParent();
             v = parent instanceof View ? (View) parent : null;
@@ -8302,11 +8401,95 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
     /** Asks n's component to move the focus into a view of its own, if the focus is still n's. */
     private void handNativeFocus(Node n, int direction) {
         View focused = findFocus();
-        if (nativeFocus.holder() != n || nodes.get(n.id) != n || n.embedded == null || focused == null || !isIn(focused, n.view)) return;
-        n.embedded.focus(direction);
-        // What has the focus now decides, whatever focus returned.
+        if (nativeFocus.holder() != n || nodes.get(n.id) != n || !focusesNative(n) || focused == null || !isIn(focused, n.view)) return;
+        if (n.embedded != null && n.embedded.focuses()) {
+            n.embedded.focus(direction);
+            // What has the focus now decides, whatever focus returned.
+            View now = findFocus();
+            nativeFocus.handedIn(n, now != null && now != n.view && isIn(now, n.view));
+        }
+        if (n.goFocuser) {
+            sendNativeFocus(n, direction);
+        }
+    }
+
+    /** Maps NativeFocusRoute's direction (0 or View.FOCUS_FORWARD/BACKWARD) to driver.NativeFocusDirection wire values. */
+    private static int wireFocusDirection(int direction) {
+        if (direction == NativeFocusRoute.FORWARD) return Protocol.NATIVE_FOCUS_FORWARD;
+        if (direction == NativeFocusRoute.BACKWARD) return Protocol.NATIVE_FOCUS_BACKWARD;
+        return Protocol.NATIVE_FOCUS_PROGRAMMATIC;
+    }
+
+    /** Tells Go that keyboard focus landed on n's view so its NativeFocuser.Focus runs. */
+    private void sendNativeFocus(Node n, int direction) {
+        if (engine == null || !engine.hasFeature(Protocol.FEAT_NATIVE_FOCUS)) return;
+        if (primary == null && (clearingNativeTree || !attachment.permits(attachment.token()))) return;
+        n.nativeFocusRequest = ++nativeFocusRequest;
+        n.nativeFocusDirection = direction;
+        long gen = engine.hasFeature(Protocol.FEAT_GENERATION_FENCING) ? attachment.generation() : 0L;
+        ByteArrayOutputStream bytes = new ByteArrayOutputStream(24);
+        DataOutputStream d = new DataOutputStream(bytes);
+        try {
+            d.writeInt(surface);
+            d.writeInt(n.id);
+            d.writeByte(Protocol.NATIVE_FOCUS_FOCUS);
+            d.writeInt(n.nativeFocusRequest);
+            d.writeByte(wireFocusDirection(direction));
+            d.writeLong(gen);
+        } catch (IOException impossible) {
+            throw new AssertionError(impossible);
+        }
+        write(Protocol.NATIVE_FOCUS, bytes.toByteArray());
+    }
+
+    /** Tells Go that keyboard focus left n's view or embedded controls so its NativeFocuser.Blur runs. */
+    private void sendNativeFocusBlur(Node n) {
+        if (engine == null || !engine.hasFeature(Protocol.FEAT_NATIVE_FOCUS)) return;
+        if (primary == null && (clearingNativeTree || !attachment.permits(attachment.token()))) return;
+        long gen = engine.hasFeature(Protocol.FEAT_GENERATION_FENCING) ? attachment.generation() : 0L;
+        ByteArrayOutputStream bytes = new ByteArrayOutputStream(20);
+        DataOutputStream d = new DataOutputStream(bytes);
+        try {
+            d.writeInt(surface);
+            d.writeInt(n.id);
+            d.writeByte(Protocol.NATIVE_FOCUS_BLUR);
+            d.writeLong(gen);
+        } catch (IOException impossible) {
+            throw new AssertionError(impossible);
+        }
+        write(Protocol.NATIVE_FOCUS, bytes.toByteArray());
+    }
+
+    /** Applies Go's EXT_NATIVE_FOCUS reply to a NativeFocuser.Focus request on the UI thread. */
+    private void applyNativeFocusReply(int nodeId, int request, boolean moved) {
+        Node n = nodes.get(nodeId);
+        if (n == null || nativeFocus.holder() != n || n.nativeFocusRequest != request) return;
+        View focused = findFocus();
+        if (focused == null || !isIn(focused, n.view)) return;
+        if (moved && n.embedded != null && !n.embedded.focuses() && focused == n.view) {
+            focusEmbedded(n.embedded.view, n.nativeFocusDirection);
+        }
         View now = findFocus();
         nativeFocus.handedIn(n, now != null && now != n.view && isIn(now, n.view));
+    }
+
+    /** Moves focus into an embedded View or its first/last focusable child in direction. */
+    private static boolean focusEmbedded(View root, int direction) {
+        int dir = direction == 0 ? View.FOCUS_FORWARD : direction;
+        if (root instanceof ViewGroup) {
+            ArrayList<View> focusables = new ArrayList<>();
+            root.addFocusables(focusables, dir, root.isInTouchMode() ? View.FOCUSABLES_TOUCH_MODE : View.FOCUSABLES_ALL);
+            if (focusables.isEmpty() && root.isInTouchMode()) {
+                root.addFocusables(focusables, dir, View.FOCUSABLES_ALL);
+            }
+            if (!focusables.isEmpty()) {
+                View target = direction == NativeFocusRoute.BACKWARD
+                        ? focusables.get(focusables.size() - 1)
+                        : focusables.get(0);
+                return target.isInTouchMode() ? target.requestFocusFromTouch() : target.requestFocus(dir);
+            }
+        }
+        return root.isInTouchMode() ? root.requestFocusFromTouch() : root.requestFocus(dir);
     }
 
     /** n's component goes: it blurs if it holds the focus. */
@@ -8323,10 +8506,19 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
         View from = findFocus();
         if (from == null || !isIn(from, n.view)) from = n.view;
         View next = from.focusSearch(direction);
-        for (int i = 0; next != null && isIn(next, n.view) && i < 256; i++) next = next.focusSearch(direction);
-        if (next == null || isIn(next, n.view)) {
+        for (int i = 0; next != null && (next == this || isIn(next, n.view)) && i < 256; i++) {
+            View step = next.focusSearch(direction);
+            if (step == next) {
+                next = null;
+                break;
+            }
+            next = step;
+        }
+        if (next == null || next == this || isIn(next, n.view)) {
             View focused = findFocus();
-            if (focused != null && isIn(focused, n.view)) focused.clearFocus();
+            if (focused != null && isIn(focused, n.view)) {
+                if (!requestFocus()) focused.clearFocus();
+            }
             return;
         }
         int was = tabDirection;
@@ -8570,7 +8762,7 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
     private void focusable(Node n) {
         if (n.field != null) return;
         boolean stop = focusStop(n);
-        if (!stop && n.view.isFocused()) requestFocus();
+        if (!stop && (n.view.isFocused() || (n.embedded != null || n.goFocuser) && n.view.hasFocus())) requestFocus();
         n.view.setFocusable(stop);
         if (!n.view.isFocused()) n.view.setFocusableInTouchMode(false);
         n.view.setDefaultFocusHighlightEnabled(false);
@@ -9284,7 +9476,7 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
         view.setOnFocusChangeListener((v, focused) -> {
             if (!focused) v.setFocusableInTouchMode(false);
             // A component that takes the focus into its own views reports it as it comes and goes (nativeFocusMoved).
-            if (n.embedded != null && n.embedded.focuses()) return;
+            if (focusesNative(n)) return;
             report(n, focused ? Protocol.EVENT_FOCUS : Protocol.EVENT_BLUR);
         });
         if (view instanceof Group) ((Group) view).node = n;
@@ -9880,7 +10072,7 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
         field.setLetterSpacing(style.letterSpacingEm());
         field.setFontFeatureSettings(style.features);
         if (Build.VERSION.SDK_INT >= 26) field.setFontVariationSettings(style.variations);
-        field.setPaintFlags(style.paintFlags(field.getPaintFlags()));
+        field.setPaintFlags(style.fieldPaintFlags(field.getPaintFlags()));
         if (Build.VERSION.SDK_INT >= 33) {
             field.setLineBreakWordStyle(style.keepAll
                     ? LineBreakConfig.LINE_BREAK_WORD_STYLE_PHRASE
@@ -12219,8 +12411,7 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
                 if (kind == Protocol.EVENT_SCROLL_END) {
                     // At rest: the values that snap as a scroll ends settle.
                     animator.settle(n.id);
-                    if (animatorWantsFrames()) startTicking();
-                    syncAnimatorDeadline();
+                    updateClock();
                 }
                 if (n.has(kind)) event(kind, n.id, n.applied, x, y, "", 0, 0, 0, 0, 0, 0, zoom, null);
             }
@@ -12809,6 +13000,10 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
         /** A native view's component view, and whether one was asked for. */
         Embedded embedded;
         boolean embedTried;
+        /** Whether the Go component implements driver.NativeFocuser, and its pending focus request. */
+        boolean goFocuser;
+        int nativeFocusRequest;
+        int nativeFocusDirection;
         /** A native view's animated props. */
         Embedded.Bound bound;
         /** A screen's system header, the holder of a header view in one, and that screen. */

@@ -59,6 +59,8 @@ import (
 type Options struct {
 	Title         string
 	Width, Height driver.Points
+	// Frame is where the window opens (nsgo.WindowFrame).
+	Frame driver.WindowFrame
 	// Hidden keeps the backend's root window out of the screen while it hosts app-level services such as tray icons.
 	Hidden bool
 	// PlatformMain says the app's visible main window is the backend's own, so
@@ -380,13 +382,15 @@ type window struct {
 	keyframePacers    map[*view]*driver.KeyframePacer
 	ticking           bool
 	// tickID is the surface's tick callback, watchID the timer watching it
-	// while the clock runs, and deadlineID a one-shot timer for suppressed
-	// finite animations.
-	tickID, watchID, deadlineID uint32
-	deadlineAt                  time.Duration
-	ticked                      time.Time
-	answer                      inputAnswer
-	popupSyncPosted             bool
+	// while the clock runs, pacedID a one-shot timer for capped-only
+	// animations, and deadlineID a one-shot timer for suppressed finite
+	// animations.
+	tickID, watchID, pacedID, deadlineID uint32
+	pacedAt                              time.Time
+	deadlineAt                           time.Duration
+	ticked                               time.Time
+	answer                               inputAnswer
+	popupSyncPosted                      bool
 	// frameWanted is set while the app waits for a display frame, by the
 	// engine goroutine; clockOn mirrors ticking for it, as a running clock
 	// serves the frame without a hop to the main loop.
@@ -480,6 +484,7 @@ type window struct {
 	textGate        textWaitGate
 	fontExtents     fontExtentCache
 	measureMap      [2]uintptr                    // Pango contexts (LTR and RTL), on GTK's main thread (windowed) or under headlessPangoMu (windowless)
+	measureVertical uintptr                       // Pango context for vertical-rl text (PANGO_GRAVITY_EAST)
 	extents         map[fontKey]driver.FontExtent // cached font metrics
 	capHeights      map[fontKey]driver.Points     // and capital heights
 	lineMetrics     map[fontKey]lineMetrics       // and decoration lines
@@ -734,8 +739,11 @@ func start(app engine.App, opts Options) (*window, error) {
 	w := newWindow(opts, false)
 	var frame driver.WindowFrame
 	if !opts.Hidden {
+		frame = openingFrame(opts.Frame, opts.Constraints)
 		if frame = w.devFrame.restore(frame); frame.Width > 0 && frame.Height > 0 {
-			opts.Width, opts.Height = frame.Width, frame.Height
+			size := opts.Constraints.Normalized().Clamp(driver.Size{Width: frame.Width, Height: frame.Height})
+			opts.Width, opts.Height = size.Width, size.Height
+			frame.Width, frame.Height = size.Width, size.Height
 		}
 	}
 	w.primary, w.app, w.opts = true, app, opts
@@ -748,8 +756,11 @@ func start(app engine.App, opts Options) (*window, error) {
 			w.setMaximized(true)
 		}
 	}
+	size := driver.Size{Width: opts.Width, Height: opts.Height}
 	if frame.Width > 0 && frame.Height > 0 {
-		w.setFrame(w.reachableFrame(frame))
+		frame = w.reachableFrame(frame)
+		w.setFrame(frame)
+		size = driver.Size{Width: frame.Width, Height: frame.Height}
 	}
 	w.devFrame.start(w)
 	w.env = w.environmentLazy()
@@ -759,7 +770,7 @@ func start(app engine.App, opts Options) (*window, error) {
 	w.startAppShortcuts()
 	// Start the engine before setting GTK's color scheme so the engine builds
 	// its first frame in parallel while GTK reloads theme stylesheets.
-	w.startEngine(app, opts, driver.Size{Width: opts.Width, Height: opts.Height})
+	w.startEngine(app, opts, size)
 	w.setAppearance(opts.Appearance)
 	w.refreshMaterial()
 	w.setupSettings()
@@ -817,7 +828,7 @@ func (w *window) startEngine(app engine.App, opts Options, size driver.Size) {
 	}
 	if opts.Hidden || opts.PlatformMain {
 		eopts.Windows = &engine.WindowOptions{Title: opts.Title, Width: opts.Width, Height: opts.Height,
-			Material: opts.Material, Constraints: opts.Constraints, Transparent: opts.Transparent, NoShadow: opts.NoShadow, SkipTaskbar: opts.SkipTaskbar, ExcludeFromCapture: opts.ExcludeFromCapture, Hidden: opts.MainHidden, Maximized: opts.Maximized,
+			Frame: opts.Frame, Material: opts.Material, Constraints: opts.Constraints, Transparent: opts.Transparent, NoShadow: opts.NoShadow, SkipTaskbar: opts.SkipTaskbar, ExcludeFromCapture: opts.ExcludeFromCapture, Hidden: opts.MainHidden, Maximized: opts.Maximized,
 			TitleBar: opts.TitleBar, TitleBarHeight: opts.TitleBarHeight}
 	}
 	eopts.SetDirs(engine.AppDirs(opts.ID))
@@ -843,9 +854,12 @@ func (w *window) openSurface(cfg driver.SurfaceConfig) {
 	var devFrame devWindowFrame
 	if cfg.Main {
 		if cfg.Frame = devFrame.restore(cfg.Frame); cfg.Frame.Width > 0 && cfg.Frame.Height > 0 {
-			cfg.Width, cfg.Height = cfg.Frame.Width, cfg.Frame.Height
+			size := cfg.Constraints.Normalized().Clamp(driver.Size{Width: cfg.Frame.Width, Height: cfg.Frame.Height})
+			cfg.Width, cfg.Height = size.Width, size.Height
+			cfg.Frame.Width, cfg.Frame.Height = size.Width, size.Height
 		}
 	}
+	opts.Frame = cfg.Frame
 	if cfg.Title != "" {
 		opts.Title = cfg.Title
 	}
@@ -929,9 +943,16 @@ func (w *window) openSurface(cfg driver.SurfaceConfig) {
 	}
 	if cfg.Frame.Move || cfg.Frame.Width > 0 || cfg.Frame.Height > 0 {
 		if normalWindow {
+			if cfg.Frame.Width > 0 && cfg.Frame.Height > 0 {
+				size := cfg.Constraints.Normalized().Clamp(driver.Size{Width: cfg.Frame.Width, Height: cfg.Frame.Height})
+				cfg.Frame.Width, cfg.Frame.Height = size.Width, size.Height
+			}
 			cfg.Frame = child.reachableFrame(cfg.Frame)
 		}
 		child.setFrame(cfg.Frame)
+		if normalWindow && cfg.Frame.Width > 0 && cfg.Frame.Height > 0 {
+			opts.Width, opts.Height = cfg.Frame.Width, cfg.Frame.Height
+		}
 	}
 	child.devFrame.start(child)
 	child.setPointerEvents(cfg.PointerEvents)
@@ -1207,6 +1228,7 @@ func (w *window) stop() {
 	}
 	w.cancelPinchTimeout()
 	w.cancelKeyWait(nil)
+	w.cancelClipboardSnapshots()
 	w.stopCaretBlink()
 	w.closeText()
 	drainPangoWork(false)
@@ -1269,6 +1291,7 @@ func (w *window) createWindow(opts Options) {
 // setupSettings rereads the environment whenever GTK's settings or the
 // app's lifecycle change.
 func (w *window) setupSettings() {
+	ensureClipboardWatcher(displayClipboard())
 	followPowerProfiles()
 	followPortalAccent()
 	if !w.watchingTimeZone {
@@ -1611,6 +1634,7 @@ func (w *window) shutdown(forced bool) {
 	w.closing.Store(true)
 	w.cancelPinchTimeout()
 	w.cancelKeyWait(nil)
+	w.cancelClipboardSnapshots()
 	w.stopCaretBlink()
 	if g := gpus.Load(); g != nil {
 		g.closeAll(w)
@@ -1701,13 +1725,11 @@ func (w *window) shutdown(forced bool) {
 	}
 	w.closeDockMenu()
 	w.stopSelectionAutoScroll()
+	w.stopPaced()
 	w.stopDeadline()
+	w.clockOn.Store(false)
 	if w.ticking {
-		gtkWidgetRemoveTickCallback(w.surface, w.tickID)
-		gSourceRemove(w.watchID)
-		w.tickID, w.watchID = 0, 0
-		w.ticking = false
-		stopYielding()
+		w.stopClock(clockExternal)
 	}
 	if !forced && w.engine != nil {
 		w.closeEngine(false)
@@ -1759,6 +1781,7 @@ func (w *window) releaseSurface() {
 	w.stopMemoryPressure()
 	w.cancelPinchTimeout()
 	w.cancelKeyWait(nil)
+	w.cancelClipboardSnapshots()
 	w.stopCaretBlink()
 	// The views still leaving are in w.layouts alone, and the tick that would bury them stopped with the surface.
 	for _, v := range w.layouts {
@@ -1932,6 +1955,13 @@ func (w *window) apply(b *driver.MountBatch) {
 				}
 			}
 			continue
+		case driver.ItemSetClipboardItems:
+			items, _ := it.Data().([]driver.ClipboardItem)
+			err := w.writeClipboardItems(items)
+			if it.Count != 0 {
+				w.engine.Dispatch(driver.Event{Kind: driver.EventClipboard, Count: it.Count, Data: driver.ClipboardResult{Err: err}})
+			}
+			continue
 		case driver.ItemSetClipboardFiles:
 			paths, _ := it.Data().([]string)
 			err := setClipboardFiles(paths)
@@ -2063,6 +2093,12 @@ func (w *window) apply(b *driver.MountBatch) {
 			continue
 		case driver.ItemDockMenu:
 			w.setDockMenu(it.Menu())
+			continue
+		case driver.ItemAppIcon:
+			if fn, ok := linuxAppIcon.Get(); ok {
+				data, _ := it.Payload.([]byte)
+				fn(data)
+			}
 			continue
 		case driver.ItemRecentFile:
 			w.recentFile(it.Value, it.On)
@@ -2775,10 +2811,7 @@ func (w *window) apply(b *driver.MountBatch) {
 	}
 	w.wakeHiddenKeyframes()
 	w.showAnimated()
-	if w.animatorWantsFrames() {
-		w.startClock()
-	}
-	w.syncDeadline()
+	w.updateClock(time.Now())
 	w.updateDropTarget()
 	w.updateValueDropTarget()
 	for _, v := range rescroll {

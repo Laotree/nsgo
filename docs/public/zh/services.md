@@ -24,7 +24,7 @@ cx.ShowAlert(core.AlertConfig{
 })
 ```
 
-`Input` 给提醒框加一个文本框，操作表不能加：macOS、iOS、tvOS、Android、Windows、Linux、Web 和终端显示文本框并让它获得焦点，其他平台显示不带文本框的提醒框。`done` 运行前，`Input.Value` 是用户留在框里的文字；没有显示文本框时，它保持初始文字。`SelectAll` 选中初始文字，`Required` 在文本框为空时禁用取消以外的所有操作。要输入密码时设置 `Secure`：文本框只显示圆点，文字不能复制或剪切，屏幕阅读器也不会读出它；如果应用的 Android 运行时无法隐藏文字，提醒框就不显示文本框。测试用 `App.AnswerInput` 往里输入：
+`Input` 给提醒框加一个文本框，操作表不能加：macOS、iOS、tvOS、watchOS、Android、Windows、Linux、Web、终端和小程序支持显示文本框，HarmonyOS 显示不带文本框的提醒框。`done` 运行前，`Input.Value` 是用户留在框里的文字；没有显示文本框时，它保持初始文字。`SelectAll` 在支持的平台上选中初始文字，`Required` 在文本框为空时禁用取消以外的所有操作（小程序会重新弹出提示）。要输入密码时设置 `Secure`：文本框只显示圆点，文字不能复制或剪切，屏幕阅读器也不会读出它；小程序弹窗不支持密码掩码（且超过两个操作时会打开操作表），旧版 Android 运行时若无法隐藏文字，提醒框都不显示文本框。测试用 `App.AnswerInput` 往里输入：
 
 ```go
 name := &core.AlertInput{Value: "旅行", SelectAll: true, Required: true}
@@ -76,7 +76,7 @@ cx.WriteClipboardFiles([]string{exported}, func(err error) {
 })
 ```
 
-- 在 macOS 和 Windows 上，`ReadClipboardItems` 和 `WriteClipboardItems` 保存和恢复剪贴板上的所有格式；`ClipboardChangeCount` 检测新的复制。
+- 在 macOS、Windows 和 Linux 上，`ReadClipboardItems` 和 `WriteClipboardItems` 保存和恢复剪贴板上的所有格式；`ClipboardChangeCount` 检测新的复制。
 
 ## 打开链接与文件
 
@@ -157,7 +157,7 @@ cx.OnQuit(func(ctx context.Context) { saveDraft(ctx) })
 - `desktop.FrontmostApp` 说明哪个应用在最前面，用于桌面宠物和时间记录工具。
 - `cx.Env().DeviceName()` 和 `DeviceModel()` 识别设备。
 - `cx.Env().DisplayServer()` 在 Linux 上按 GDK 的显示返回 `"x11"` 或 `"wayland"`，其他平台为空。
-- `core.NativeRuntime()` 报告界面字体、通用字体匹配、fontconfig 和 HarfBuzz 版本，以及 glycin 等图像解码器的支持格式或关闭原因，供应用做诊断。Windows 报告已安装的 WIC 解码器，macOS 和 iOS 报告 ImageIO 能读的格式，Android 报告 `ImageDecoder` 能读的格式，它们都不报告字体；其它平台暂时没有报告。
+- `core.NativeRuntime()` 报告文本与排版引擎、界面字体和通用字体匹配（Linux 上还含 fontconfig 和 HarfBuzz 版本），以及图像解码器的支持格式或关闭原因，供应用在 macOS、iOS、tvOS、watchOS（CoreText 与 ImageIO）、Windows（DirectWrite 与 WIC）、Linux（Pango 与 glycin）、Android（`Typeface` 与 `ImageDecoder`）和 Web（浏览器文本与解码器）上做诊断；其它平台暂时没有报告。
 - `cx.Env().ThermalState()` 和 `LowPowerMode()` 帮助应用减轻负载。
 
 ## 电池

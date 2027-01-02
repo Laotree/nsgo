@@ -1362,7 +1362,7 @@ func (s *surface) buildEnvironment(lazy bool) driver.Environment {
 	if scale <= 0 {
 		scale = objc.Send[float64](objc.ID(apple.Class("UIScreen")).Send(sel("mainScreen")), sel("scale"))
 	}
-	// The body text style is 17 points at the default text size.
+	// The body text style is 17 points on iOS/iPadOS and 29 points on tvOS at the default text size.
 	body := objc.ID(apple.Class("UIFont")).Send(sel("preferredFontForTextStyle:"),
 		apple.Global(uikitPath, "UIFontTextStyleBody"))
 	idiom := driver.IdiomPhone
@@ -1462,7 +1462,7 @@ func (s *surface) buildEnvironment(lazy bool) driver.Environment {
 		KeyboardScrollRoom:        !isTV,
 		Dark:                      objc.Send[int](traits, sel("userInterfaceStyle")) == dark,
 		AccentColor:               tintAccent(s.native, traits),
-		FontScale:                 float32(objc.Send[float64](body, sel("pointSize")) / 17),
+		FontScale:                 iosFontScale(objc.Send[float64](body, sel("pointSize")), isTV),
 		ReduceMotion:              uiReduceMotion(),
 		IncreaseContrast:          uiDarkerColors(),
 		ScreenReader:              uiVoiceOver(),
@@ -1632,8 +1632,9 @@ func (s *surface) observe() {
 				s.endLoupe(nil)
 				s.stopHapticPattern()
 			}
-			// Players pause as the app leaves the foreground, as NSH's do.
-			if state == driver.LifecycleBackground && s.audio != nil {
+			// Players pause as the app leaves the foreground, as NSH's do,
+			// unless an embedded host opted in to background audio playback.
+			if state == driver.LifecycleBackground && s.audio != nil && s.shouldPauseAudioOnBackground() {
 				s.audio.PausePlayers()
 			}
 			if state == driver.LifecycleBackground {
@@ -4073,6 +4074,9 @@ func scrolled(self objc.ID, _ objc.SEL, _ objc.ID) {
 	}
 	if scrolled {
 		apple.WithoutAnimation(v.surface.applyAnimated)
+	}
+	if sl := v.surface.selecting; sl != nil && !sl.model.IsEmpty() && objc.Send[bool](v.native, selIsDescendant, sl.area.native) {
+		sl.placeHandles()
 	}
 	if v.sc != nil && len(v.sc.sticky) > 0 {
 		v.pinSticky()

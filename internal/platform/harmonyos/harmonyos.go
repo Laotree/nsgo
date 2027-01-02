@@ -225,6 +225,11 @@ func (s *surface) BarrierCapabilities() engine.BarrierCapabilities {
 // Mount returns, as the engine and the host share one thread.
 func (s *surface) MountsAtOnce() {}
 
+// EnableMenuIcons implements driver.MenuIconEnabler.
+func (*surface) EnableMenuIcons() {
+	harmonyMenuIcons.Enable(encodePopupMenuIcon)
+}
+
 // Mount implements engine.Platform.
 func (s *surface) Mount(b *driver.MountBatch) {
 	s.MountCommit(0, b)
@@ -253,7 +258,7 @@ func (s *surface) SubmitGPU(frame driver.GPUFrame) {
 func (s *surface) frame(at time.Time) {
 	s.clock.BeginFrame(time.Now())
 	s.clock.Step(s.clock.Elapsed())
-	if s.m.applyAnimated() {
+	if s.m.applyAnimatedFrame() {
 		// A frame the animation moved shows, even when the engine
 		// committed nothing: the monitor counts frames that changed.
 		s.dirty = true
@@ -492,8 +497,7 @@ func (s *surface) event(args []js.Value) {
 		s.dirty = true
 		s.m.zoomed(id, float32(num(2)), driver.Point{X: driver.Points(num(3)), Y: driver.Points(num(4))})
 	case "dragstart":
-		s.m.presses.dragged(id)
-		s.m.scrollPhase(id, driver.EventScrollDragStart)
+		s.m.dragStarted(id)
 	case "dragend":
 		s.m.scrollPhase(id, driver.EventScrollDragEnd)
 	case "momentumstart":
