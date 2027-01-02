@@ -9,11 +9,15 @@ public class Drawable {
     private Rect bounds = new Rect();
 
     public void draw(Canvas canvas) { canvas.themeDraws++; }
-    public void setBounds(Rect bounds) { this.bounds = bounds; }
-    public Rect getBounds() { return bounds; }
     public int getIntrinsicWidth() { return -1; }
     public int getIntrinsicHeight() { return -1; }
-    public boolean getPadding(Rect padding) { return false; }
+    public boolean getPadding(Rect padding) { padding.set(0, 0, 0, 0); return false; }
+    public Rect copyBounds() {
+        Rect copy = new Rect();
+        copy.set(bounds.left, bounds.top, bounds.right, bounds.bottom);
+        return copy;
+    }
+    public void setBounds(int left, int top, int right, int bottom) { bounds.set(left, top, right, bottom); }
     public void setAlpha(int alpha) {}
     public void setColorFilter(ColorFilter filter) {}
     public int getOpacity() { return 0; }
