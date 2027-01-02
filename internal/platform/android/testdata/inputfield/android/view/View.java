@@ -28,7 +28,7 @@ public class View {
     public View(Context context) { this.context = context; }
     public Context getContext() { return context; }
     public View getRootView() { return this; }
-    public void invalidate() {}
+    public void invalidate() { invalidations++; }
     public void getLocationOnScreen(int[] out) { out[0] = 0; out[1] = 0; }
     /** How many action modes and context menus the system opened, for checks. */
     public int systemMenus;
@@ -61,7 +61,6 @@ public class View {
     public int getHeight() { return 0; }
     public void scrollTo(int x, int y) {}
     public int invalidations;
-    public void invalidate() { invalidations++; }
     public boolean hasFocus() { return focused; }
     public boolean isEnabled() { return enabled; }
 
