@@ -963,12 +963,12 @@ final class InputField extends EditText {
                 return Math.round(2 * density);
             }
         });
+        invalidate();
         if (at.isEmpty()) return;
         // The editor places the caret only as it moves: the new look stands where the old one did, around it by its own padding.
         caret.getPadding(pad);
         int left = at.left + was.left - pad.left;
         caret.setBounds(left, at.top + was.top - pad.top, left + caret.getIntrinsicWidth(), at.bottom - was.bottom + pad.bottom);
-        invalidate();
     }
 
     /** Tints the selection handles argb (SelectionColors.handle), 0 for the theme's own, where Android lets an app set them. */
