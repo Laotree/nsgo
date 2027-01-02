@@ -48,9 +48,10 @@ Il est désactivé par défaut. Ce qu'il trame dépend de la plateforme ; le res
 | --- | --- | --- | --- |
 | Linux | Oui | Oui | Oui |
 | Plateformes Apple | Oui | Le système le fait déjà | Oui |
-| Windows | Non | Non | Oui |
-| Web | Non | Selon le navigateur | Oui |
-| Android, HarmonyOS, mini-programmes | Non | Non | Non |
+| Windows | Oui | Oui | Oui |
+| Web | Oui | Translucides (opaques selon le navigateur) | Oui |
+| Android | Oui | Oui | Non |
+| HarmonyOS, mini-programmes | Non | Non | Non |
 
 - Les couleurs unies restent exactes. Une couleur translucide qu'un dégradé ou un shader garde constante peut alterner entre ses deux niveaux les plus proches.
 - Sur les plateformes Apple, une ombre n'est tramée qu'avec l'opération de composition par défaut, source-over.

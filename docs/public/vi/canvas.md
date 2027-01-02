@@ -48,9 +48,10 @@ Mặc định là tắt. Phần được dither tùy nền tảng; phần còn l
 | --- | --- | --- | --- |
 | Linux | Có | Có | Có |
 | Các nền tảng Apple | Có | Hệ thống đã làm sẵn | Có |
-| Windows | Không | Không | Có |
-| Web | Không | Tùy trình duyệt | Có |
-| Android, HarmonyOS, mini program | Không | Không | Không |
+| Windows | Có | Có | Có |
+| Web | Có | Loại trong mờ (loại đục tùy trình duyệt) | Có |
+| Android | Có | Có | Không |
+| HarmonyOS, mini program | Không | Không | Không |
 
 - Màu đặc giữ nguyên chính xác. Một màu trong mờ mà gradient hoặc shader giữ không đổi có thể xen kẽ giữa hai mức gần nhất.
 - Trên các nền tảng Apple, bóng đổ chỉ được dither với phép ghép mặc định là source-over.

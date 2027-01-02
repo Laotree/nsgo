@@ -48,9 +48,10 @@ Varsayılan olarak kapalıdır. Nelere uygulandığı platforma bağlıdır; ger
 | --- | --- | --- | --- |
 | Linux | Evet | Evet | Evet |
 | Apple platformları | Evet | Sistem zaten yapar | Evet |
-| Windows | Hayır | Hayır | Evet |
-| Web | Hayır | Tarayıcıya bağlı | Evet |
-| Android, HarmonyOS, mini programlar | Hayır | Hayır | Hayır |
+| Windows | Evet | Evet | Evet |
+| Web | Evet | Yarı saydam olanlar (opak olanlar tarayıcıya bağlı) | Evet |
+| Android | Evet | Evet | Hayır |
+| HarmonyOS, mini programlar | Hayır | Hayır | Hayır |
 
 - Düz renkler tam kalır. Bir gradyanın veya gölgelendiricinin sabit tuttuğu yarı saydam bir renk, en yakın iki düzeyi arasında değişebilir.
 - Apple platformlarında gölgeye bu desen yalnızca varsayılan birleştirme işlemi olan source-over ile uygulanır.

@@ -260,7 +260,7 @@ type TerminalRenderer interface {
 // TabBarComponent is the native component iOS and Android register for core.TabBar: the system's tab bar. Its props are "items", a list of {"title", "icon", "drawing"} maps, where "drawing" is an optional *Drawing of the tab's SVG that iOS and Android show when "icon" names no SF Symbol or drawable, "selectedIndex", "edge" ("bottom", "leading" or "trailing"), "labelVisibility" ("visible" or "hidden"), and "tint", the selected tab's Color as a number (0: the system's); it emits "change" with the index the user chose.
 const TabBarComponent = "nsgo/tab-bar"
 
-// SplitViewComponent is the native component iOS registers for base.SplitView: a UISplitViewController whose columns are the views its props "sidebar", "content" (0 for two columns) and "detail" name (NodeIDs, from core's *Ref props), each laid out where the split's last "layout" event put it. Its other props are "visibility" ("all", "doubleColumn" or "detailOnly"), "revision", a number bumped to show "visibility" again over what the user showed, "compact", whether the split collapses into one navigation stack, "showSidebarLabel" and "hideSidebarLabel", what its sidebar button says, and "sidebarWidth" and "contentWidth", each nil or []float64{min, ideal, max} with 0 for an unset bound. It emits "layout" with a map of "sidebar", "content" and "detail" to []float64{x, y, width, height} in the view's points, "visibility" with the name of what the user or the system showed, and "compactColumn" with the index of the column the user went back to in the collapsed split (0 the sidebar).
+// SplitViewComponent is the native component iOS and macOS register for base.SplitView: a UISplitViewController on iOS or an NSSplitViewController on macOS whose columns are the views its props "sidebar", "content" (0 for two columns) and "detail" name (NodeIDs, from core's *Ref props), each laid out where the split's last "layout" event put it. Its other props are "visibility" ("all", "doubleColumn" or "detailOnly"), "revision", a number bumped to show "visibility" again over what the user showed, "compact", whether the split collapses into one column, "showSidebarLabel" and "hideSidebarLabel", what its sidebar toggle says, and "sidebarWidth" and "contentWidth", each nil or []float64{min, ideal, max} with 0 for an unset bound. It emits "layout" with a map of "sidebar", "content" and "detail" to []float64{x, y, width, height} in the view's points, "visibility" with the name of what the user or the system showed, and "compactColumn" with the index of the column the user went back to in the collapsed split (0 the sidebar).
 const SplitViewComponent = "nsgo/split-view"
 
 // SwitchComponent is the native component macOS and iOS register for
@@ -268,6 +268,34 @@ const SplitViewComponent = "nsgo/split-view"
 // "disabled" and "size" ("small" or "large", which only macOS has); it
 // emits "change" with the value the user chose.
 const SwitchComponent = "nsgo/switch"
+
+// ButtonComponent is the native component iOS registers for core.SystemButton: a UIButton. Its props are "title", "icon" (a MenuIcon), "variant" ("glass", "prominent" or "plain"), "tint" and, for a prominent one, "onTint" (Colors), "size" ("small" or "large"), "disabled", "busy", "popUp", "alignStart" and "fontScale", whose change has it measured again; ItemViewMenu gives it its menu. It emits "press".
+const ButtonComponent = "nsgo/button"
+
+// SegmentedComponent is the native component iOS registers for core.SystemSegmented: a UISegmentedControl. Its props are "items" ([]SegmentItem), "selectedIndex" (negative for none), "disabled" and "fontScale", as ButtonComponent's; it emits "change" with the index the user chose, an int.
+const SegmentedComponent = "nsgo/segmented"
+
+// SegmentItem is a choice of a SegmentedComponent: its Title, or without one its Icon.
+type SegmentItem struct {
+	Title    string
+	Icon     MenuIcon
+	Disabled bool
+}
+
+// ProgressComponent is the native component iOS registers for core.SystemProgress: a UIProgressView. Its props are "value", from 0 to 1, and "tint", a Color.
+const ProgressComponent = "nsgo/progress"
+
+// SpinnerComponent is the native component iOS registers for core.SystemSpinner: a UIActivityIndicatorView. Its props are "size" ("large", else the regular one) and "tint", a Color, the system's gray when 0.
+const SpinnerComponent = "nsgo/spinner"
+
+// IsSystemControl reports whether component is one of the platform's own controls the backends register for core's System elements, which say themselves whether they are disabled ("disabled") and take a press of their own.
+func IsSystemControl(component string) bool {
+	switch component {
+	case SwitchComponent, ButtonComponent, SegmentedComponent, ProgressComponent, SpinnerComponent:
+		return true
+	}
+	return false
+}
 
 // CameraPreviewComponent is the native component macOS registers for core.CameraPreview: an AVCaptureVideoPreviewLayer of a running AVCaptureSession, filling the view. Its props are "device", a CameraDevice's ID ("" for the system's default camera), "mirrored", a bool, and "resizeMode", "cover", "contain" or "stretch". It asks for the camera permission when it first shows and emits "error" with a CameraPreviewError when it shows nothing.
 const CameraPreviewComponent = "nsgo/camera-preview"
